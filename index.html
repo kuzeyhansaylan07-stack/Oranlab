@@ -62677,6 +62677,4137 @@ window.addEventListener('load', () => {
 })(typeof window !== 'undefined' ? window : globalThis);
 
 </script>
+
+<script data-addon="v8_05a_cutscene_hd_core.js">
+// ============================================================================
+// ORBIT-DIAGNOSIS & ORAN LABORATUVARI V8.5 — HD CINEMA CUTSCENE CORE
+// File: v8_05a_cutscene_hd_core.js
+// Non-pixelated, anti-aliased Full-HD (up to 1920x1080) cutscene player
+// wrapping window.Pixel3DCutsceneDirector for all 4 cutscenes:
+//   LAUNCH | CAMERA_DIVE | DOWNLINK_BEAM | TWIN_ISLAND
+// Exposes: window.OrbitV85CutsceneCore
+// ============================================================================
+(function (global) {
+  'use strict';
+
+  if (global.OrbitV85CutsceneCore && global.OrbitV85CutsceneCore.version === '8.5.0') {
+    return;
+  }
+
+  const OVERLAY_Z = 2147483520;
+  const REEL_Z = 2147483530;
+  const MAX_CANVAS_W = 1920;
+  const MAX_CANVAS_H = 1080;
+
+  // ==========================================================================
+  // 1. MATH & ENVIRONMENT HELPERS
+  // ==========================================================================
+  function clamp(v, lo, hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+  }
+
+  function smoothstep(e0, e1, x) {
+    const t = clamp((x - e0) / Math.max(1e-6, e1 - e0), 0, 1);
+    return t * t * (3 - 2 * t);
+  }
+
+  function easeOutCubic(t) {
+    const k = 1 - clamp(t, 0, 1);
+    return 1 - k * k * k;
+  }
+
+  function isTestMode() {
+    return global.__orbitTestMode === true;
+  }
+
+  function isTurkishActive() {
+    try {
+      if (global.OrbitFlagHelper && typeof global.OrbitFlagHelper.isTurkish === 'function') {
+        return !!global.OrbitFlagHelper.isTurkish();
+      }
+      if (typeof document !== 'undefined' && document.documentElement) {
+        const lang = document.documentElement.getAttribute('lang') || document.documentElement.lang || 'tr';
+        return String(lang).trim().toLowerCase().startsWith('tr');
+      }
+    } catch (e) {}
+    return true;
+  }
+
+  function isSoundEnabled() {
+    try {
+      if (isTestMode()) return false;
+      if (global.soundFX && typeof global.soundFX.enabled === 'boolean' && !global.soundFX.enabled) {
+        return false;
+      }
+      if (global.OrbitMissionUI && global.OrbitMissionUI.audioMuted) return false;
+      if (global.OrbitVoiceDirector && typeof global.OrbitVoiceDirector.isMuted === 'function') {
+        if (global.OrbitVoiceDirector.isMuted()) return false;
+      }
+      if (global.GameAudio && global.GameAudio.muted) return false;
+    } catch (e) {}
+    return true;
+  }
+
+  function getHangarConfig() {
+    try {
+      if (global.OrbitHangarV1 && typeof global.OrbitHangarV1.getConfig === 'function') {
+        return global.OrbitHangarV1.getConfig();
+      }
+      if (global.OrbitSatelliteHangar && typeof global.OrbitSatelliteHangar.getConfig === 'function') {
+        return global.OrbitSatelliteHangar.getConfig();
+      }
+    } catch (e) {}
+    if (global.__orbitHangarConfig && typeof global.__orbitHangarConfig === 'object') {
+      return global.__orbitHangarConfig;
+    }
+    try {
+      const raw = global.localStorage && global.localStorage.getItem('ORBIT_HANGAR_CONFIG_V1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch (e) {}
+    return { solar: 'standard', optics: 'standard', propellant: 'standard' };
+  }
+
+  function getActiveUpgradeBadge(cfg, isTR) {
+    if (!cfg) {
+      return { key: 'standard', label: isTR ? 'Standart Gövde' : 'Standard Bus', color: '#38bdf8' };
+    }
+    if (cfg.solar === 'dual_super') {
+      return { key: 'solar', label: isTR ? 'Süper Güneş Kanatları' : 'Dual Super Solar', color: '#22d3ee' };
+    }
+    if (cfg.optics === 'thermal_ndvi') {
+      return { key: 'optics', label: isTR ? 'Termal + NDVI Süper Lens' : 'Thermal + NDVI Optics', color: '#34d399' };
+    }
+    if (cfg.propellant === 'extended') {
+      return { key: 'propellant', label: isTR ? 'Genişletilmiş Δv Tankı' : 'Extended Δv Tanks', color: '#fbbf24' };
+    }
+    return { key: 'standard', label: isTR ? 'Standart Gövde' : 'Standard Bus', color: '#93c5fd' };
+  }
+
+  function getChronicleStats() {
+    const out = {
+      playerName: isTurkishActive() ? 'Başmühendis' : 'Lead Engineer',
+      flights: 0,
+      photos: 0,
+      decisions: 0,
+      latestRatio: 'A %34 • B %33 • C %33',
+      completedMissions: 0,
+      hasLiveData: false
+    };
+    try {
+      const nameInput = typeof document !== 'undefined' ? document.getElementById('input-player-name') : null;
+      if (nameInput && nameInput.value && nameInput.value.trim()) {
+        out.playerName = nameInput.value.trim();
+      }
+    } catch (e) {}
+    try {
+      const pc = global.PlayerChronicle;
+      if (pc) {
+        const flt = typeof pc.getFlightProofs === 'function' ? pc.getFlightProofs() : [];
+        const ph = typeof pc.getPhotos === 'function' ? pc.getPhotos() : [];
+        const dec = typeof pc.getValleyDecisions === 'function' ? pc.getValleyDecisions() : [];
+        out.flights = Array.isArray(flt) ? flt.length : 0;
+        out.photos = Array.isArray(ph) ? ph.length : 0;
+        out.decisions = Array.isArray(dec) ? dec.length : 0;
+        if (out.decisions > 0) {
+          const last = dec[dec.length - 1];
+          out.latestRatio = `A %${last.ratioA} • B %${last.ratioB} • C %${last.ratioC}`;
+        }
+        if (out.flights > 0 || out.photos > 0 || out.decisions > 0) {
+          out.hasLiveData = true;
+        }
+      }
+    } catch (e) {}
+    try {
+      const ui = global.OrbitMissionUI;
+      if (ui && ui.completedMissions) {
+        const cm = ui.completedMissions;
+        out.completedMissions = cm instanceof Set ? cm.size : (Array.isArray(cm) ? cm.length : Object.keys(cm).length);
+        if (out.completedMissions > 0) out.hasLiveData = true;
+      }
+    } catch (e) {}
+    return out;
+  }
+
+  // ==========================================================================
+  // 2. SCENE CATALOG & REGISTRY
+  // ==========================================================================
+  const CATALOG = [
+    {
+      id: 'LAUNCH',
+      camTagTR: 'CAM-01 // FIRLATMA',
+      camTagEN: 'CAM-01 // LAUNCH',
+      stageTagTR: 'AŞAMA 1 • FIRLATMA',
+      stageTagEN: 'STAGE 1 • LAUNCH',
+      titleTR: 'Yörüngeye Yükseliş',
+      titleEN: 'Orbital Ascent',
+      shortTitleTR: 'Fırlatma',
+      shortTitleEN: 'Launch',
+      accent: '#f59e0b',
+      duration: 6.8,
+      speaker: 'KAYA',
+      voiceTR: 'Ana motorlar ateşlendi. ORBIT-SAT yörüngeye yükseliyor, kaportalar ayrılıyor.',
+      voiceEN: 'Main engines ignited. ORBIT-SAT ascending to orbit, fairing separation nominal.',
+      subtitlesTR: [
+        { from: 0.0, to: 2.2, text: 'Ateşleme başarılı — ORBIT-SAT atmosfer katmanlarını aşıyor.' },
+        { from: 2.2, to: 4.5, text: 'Burun kaportaları ayrıldı. Yörünge yerleştirme burnu tamamlanıyor.' },
+        { from: 4.5, to: 7.0, text: 'Güneş kanatları açıldı — tüm sistemler alçak Dünya yörüngesinde aktif.' }
+      ],
+      subtitlesEN: [
+        { from: 0.0, to: 2.2, text: 'Ignition nominal — ORBIT-SAT climbing through the upper atmosphere.' },
+        { from: 2.2, to: 4.5, text: 'Payload fairing separated. Completing orbital insertion burn.' },
+        { from: 4.5, to: 7.0, text: 'Solar arrays deployed — all telemetry systems active in low Earth orbit.' }
+      ]
+    },
+    {
+      id: 'CAMERA_DIVE',
+      camTagTR: 'CAM-02 // YÖRÜNGE DALIŞI',
+      camTagEN: 'CAM-02 // ORBITAL DIVE',
+      stageTagTR: 'AŞAMA 2 • SPEKTRAL TARAMA',
+      stageTagEN: 'STAGE 2 • SPECTRAL SCAN',
+      titleTR: 'Spektral Gözlem Dalışı',
+      titleEN: 'Spectral Observation Dive',
+      shortTitleTR: 'Spektral Dalış',
+      shortTitleEN: 'Spectral Dive',
+      accent: '#38bdf8',
+      duration: 6.2,
+      speaker: 'ELİF',
+      voiceTR: 'Nadir kamerası hedefe kilitlendi. A, B ve C bölgeleri çok bantlı spektrumda taranıyor.',
+      voiceEN: 'Nadir optics locked on target. Scanning Zones A, B, and C across multispectral bands.',
+      subtitlesTR: [
+        { from: 0.0, to: 2.0, text: 'Uydu nadir konumuna döndü — yüksek çözünürlüklü optik sensör devrede.' },
+        { from: 2.0, to: 4.2, text: 'Bölge A, B ve C üzerindeki bitki ve su stresi spektral olarak ölçülüyor.' },
+        { from: 4.2, to: 6.5, text: 'Kalibrasyon tamamlandı. Oran analizi için ham veriler hazır.' }
+      ],
+      subtitlesEN: [
+        { from: 0.0, to: 2.0, text: 'Attitude pitched to nadir — high-resolution optical payload engaged.' },
+        { from: 2.0, to: 4.2, text: 'Measuring vegetation and water stress across Zones A, B, and C.' },
+        { from: 4.2, to: 6.5, text: 'Calibration complete. Raw spectral datasets ready for ratio analysis.' }
+      ]
+    },
+    {
+      id: 'DOWNLINK_BEAM',
+      camTagTR: 'CAM-03 // VERİ İNDİRME',
+      camTagEN: 'CAM-03 // DOWNLINK BEAM',
+      stageTagTR: 'AŞAMA 3 • OPTİK İLETİŞİM',
+      stageTagEN: 'STAGE 3 • OPTICAL LINK',
+      titleTR: 'Yer İstasyonu Veri İndirme',
+      titleEN: 'Ground Station Downlink',
+      shortTitleTR: 'Veri İndirme',
+      shortTitleEN: 'Downlink',
+      accent: '#22d3ee',
+      duration: 6.0,
+      speaker: 'KAYA',
+      voiceTR: 'Bulut katmanı aşıldı. Oran Vadisi yer istasyonuyla lazer veri hattı kuruldu.',
+      voiceEN: 'Cloud deck cleared. Optical laser downlink locked with Oran Valley ground station.',
+      subtitlesTR: [
+        { from: 0.0, to: 2.0, text: 'Bulut örtüsü yarılıyor — Oran Vadisi yer istasyonu görüş alanında.' },
+        { from: 2.0, to: 4.2, text: 'Yüksek hızlı optik veri ışını kilitlendi; spektral paketler aktarılıyor.' },
+        { from: 4.2, to: 6.2, text: 'Veri aktarımı %100 doğrulukla tamamlandı. Karar masası hazır.' }
+      ],
+      subtitlesEN: [
+        { from: 0.0, to: 2.0, text: 'Piercing the cloud deck — Oran Valley ground station in line of sight.' },
+        { from: 2.0, to: 4.2, text: 'High-speed optical downlink locked; streaming spectral telemetry packets.' },
+        { from: 4.2, to: 6.2, text: 'Data transfer verified at 100% integrity. Decision console ready.' }
+      ]
+    },
+    {
+      id: 'TWIN_ISLAND',
+      camTagTR: 'CAM-04 // İKİZ ADA',
+      camTagEN: 'CAM-04 // TWIN ISLAND',
+      stageTagTR: 'AŞAMA 4 • VADİ DÖNÜŞÜMÜ',
+      stageTagEN: 'STAGE 4 • VALLEY IMPACT',
+      titleTR: 'İkiz Vadi: Oranın Gücü',
+      titleEN: 'Twin Valley: Power of Ratio',
+      shortTitleTR: 'İkiz Vadi',
+      shortTitleEN: 'Twin Valley',
+      accent: '#34d399',
+      duration: 6.8,
+      speaker: 'ELİF',
+      voiceTR: 'Plansız dağıtım toprağı kuruturken, doğru oranlarla yönetilen vadi yeniden yeşeriyor.',
+      voiceEN: 'While unplanned allocation dries the soil, balanced ratios bring the valley back to life.',
+      subtitlesTR: [
+        { from: 0.0, to: 2.3, text: 'Verisiz ve dengesiz su dağıtımı toprağı hızla çoraklaştırır.' },
+        { from: 2.3, to: 4.6, text: 'Uydu verisi ve doğru oranlarla sulanan Oran Vadisi yeniden canlanıyor.' },
+        { from: 4.6, to: 7.0, text: 'Her damla ölçülü, her bölge dengede — geleceğin sürdürülebilir vadisi.' }
+      ],
+      subtitlesEN: [
+        { from: 0.0, to: 2.3, text: 'Unmeasured, unbalanced water allocation rapidly exhausts the land.' },
+        { from: 2.3, to: 4.6, text: 'Guided by orbital data and exact ratios, Oran Valley flourishes again.' },
+        { from: 4.6, to: 7.0, text: 'Every drop accounted for, every zone in balance — a sustainable valley.' }
+      ]
+    }
+  ];
+
+  const sceneRegistry = new Map();
+
+  function registerScene(id, rendererObj) {
+    const key = String(id || '').trim().toUpperCase();
+    if (!key || !rendererObj || typeof rendererObj.render !== 'function') {
+      return false;
+    }
+    sceneRegistry.set(key, {
+      durationSec: Number(rendererObj.durationSec) > 1 ? Number(rendererObj.durationSec) : null,
+      render: rendererObj.render
+    });
+    return true;
+  }
+
+  function getScene(id) {
+    return sceneRegistry.get(String(id || '').trim().toUpperCase()) || null;
+  }
+
+  function getCatalog() {
+    const tr = isTurkishActive();
+    return CATALOG.map((c) => {
+      const reg = sceneRegistry.get(c.id);
+      return {
+        id: c.id,
+        title: tr ? c.titleTR : c.titleEN,
+        shortTitle: tr ? c.shortTitleTR : c.shortTitleEN,
+        stageTag: tr ? c.stageTagTR : c.stageTagEN,
+        camTag: tr ? c.camTagTR : c.camTagEN,
+        duration: (reg && reg.durationSec) ? reg.durationSec : c.duration,
+        accent: c.accent
+      };
+    });
+  }
+
+  // ==========================================================================
+  // 3. SHARED CANVAS HELPERS (FLAG, SUBTITLE SCRIM, FILM GRAIN)
+  // ==========================================================================
+  function drawTurkishOrNeutralFlag(ctx, x, y, w, h, isTR) {
+    if (!ctx || w <= 0 || h <= 0) return;
+    const useTR = typeof isTR === 'boolean' ? isTR : isTurkishActive();
+    ctx.save();
+    ctx.translate(x, y);
+
+    if (useTR) {
+      // Crisp Turkish flag (#E30A17 with white crescent & 5-point star)
+      ctx.fillStyle = '#E30A17';
+      ctx.fillRect(0, 0, w, h);
+
+      const cx = w * 0.38;
+      const cy = h * 0.5;
+      const rOuter = h * 0.25;
+      const rInner = h * 0.20;
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(cx, cy, rOuter, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#E30A17';
+      ctx.beginPath();
+      ctx.arc(cx + rOuter * 0.25, cy, rInner, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 5-point star
+      const sx = cx + rOuter * 0.92;
+      const sy = cy;
+      const srOuter = h * 0.115;
+      const srInner = srOuter * 0.4;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const ang = (i * Math.PI) / 5 - Math.PI / 2 + Math.PI / 10;
+        const r = i % 2 === 0 ? srOuter : srInner;
+        const px = sx + Math.cos(ang) * r;
+        const py = sy + Math.sin(ang) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      // Clean neutral aerospace livery stripes
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(0, h * 0.32, w, h * 0.16);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(0, h * 0.54, w, h * 0.14);
+    }
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = Math.max(0.75, h * 0.04);
+    ctx.strokeRect(0, 0, w, h);
+    ctx.restore();
+  }
+
+  function drawEditorialSubtitle(ctx, W, H, text, opts) {
+    if (!ctx || !text) return;
+    const o = opts || {};
+    const alpha = o.alpha != null ? clamp(o.alpha, 0, 1) : 1;
+    if (alpha <= 0.01) return;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    // Soft bottom gradient scrim so white text is 100% legible over bright clouds/water/flames
+    const scrimH = Math.max(96, H * 0.20);
+    const scrimY = H - scrimH;
+    const grad = ctx.createLinearGradient(0, scrimY, 0, H);
+    grad.addColorStop(0, 'rgba(2, 6, 16, 0)');
+    grad.addColorStop(0.42, 'rgba(2, 6, 16, 0.72)');
+    grad.addColorStop(1, 'rgba(2, 6, 16, 0.94)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, scrimY, W, scrimH);
+
+    const fontSize = Math.round(clamp(W * 0.0145, 14, 22));
+    ctx.font = `500 ${fontSize}px "Inter", "Segoe UI", system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    const yPos = o.y != null ? o.y : H * 0.925;
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 2;
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(text, W * 0.5, yPos, W * 0.84);
+    ctx.restore();
+  }
+
+  let _grainPatternCanvas = null;
+  function getFilmGrainCanvas() {
+    if (_grainPatternCanvas || typeof document === 'undefined') return _grainPatternCanvas;
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const g = c.getContext('2d');
+    if (g) {
+      const img = g.createImageData(128, 128);
+      const d = img.data;
+      let s = 133791;
+      for (let i = 0; i < d.length; i += 4) {
+        s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+        const v = (s >>> 24) & 255;
+        d[i] = v;
+        d[i + 1] = v;
+        d[i + 2] = v;
+        d[i + 3] = 255;
+      }
+      g.putImageData(img, 0, 0);
+    }
+    _grainPatternCanvas = c;
+    return c;
+  }
+
+  // Fallback procedural HD backdrop if a scene script hasn't registered yet
+  function renderFallbackHDScene(ctx, W, H, t, normT, meta) {
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, '#020617');
+    grad.addColorStop(0.55, '#0f172a');
+    grad.addColorStop(1, '#1e293b');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle atmospheric horizon glow
+    const rad = ctx.createRadialGradient(W * 0.5, H * 0.72, W * 0.04, W * 0.5, H * 0.72, W * 0.55);
+    rad.addColorStop(0, meta.accent + '55');
+    rad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = rad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Orbital arc
+    ctx.save();
+    ctx.strokeStyle = meta.accent;
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(W * 0.5, H * 0.54, W * 0.32, H * 0.14, -0.08, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const ang = normT * Math.PI * 1.4 - 0.7;
+    const sx = W * 0.5 + Math.cos(ang) * W * 0.32;
+    const sy = H * 0.54 + Math.sin(ang) * H * 0.14;
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = 0.95;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // ==========================================================================
+  // 4. RESTRAINED WEBAUDIO CINEMA CUES & VOICE HOOK
+  // ==========================================================================
+  const CinemaAudio = {
+    _ctx: null,
+    _nodes: [],
+    _timers: [],
+
+    _ensureCtx() {
+      if (!isSoundEnabled()) return null;
+      const AC = global.AudioContext || global.webkitAudioContext;
+      if (!AC) return null;
+      try {
+        if (!this._ctx) this._ctx = new AC();
+        if (this._ctx.state === 'suspended') this._ctx.resume().catch(() => {});
+        return this._ctx;
+      } catch (e) {
+        return null;
+      }
+    },
+
+    _track(node) {
+      if (node) this._nodes.push(node);
+      return node;
+    },
+
+    _schedule(ms, fn) {
+      const id = setTimeout(() => {
+        if (!isSoundEnabled()) return;
+        try { fn(); } catch (e) {}
+      }, ms);
+      this._timers.push(id);
+    },
+
+    stopAll() {
+      for (let i = 0; i < this._timers.length; i++) clearTimeout(this._timers[i]);
+      this._timers.length = 0;
+      for (let i = 0; i < this._nodes.length; i++) {
+        const n = this._nodes[i];
+        try { if (typeof n.stop === 'function') n.stop(); } catch (e) {}
+        try { if (typeof n.disconnect === 'function') n.disconnect(); } catch (e) {}
+      }
+      this._nodes.length = 0;
+    },
+
+    _makePinkNoise(ctx, durSec) {
+      const len = Math.max(1, Math.floor(ctx.sampleRate * durSec));
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        const w = Math.random() * 2 - 1;
+        last = (last + 0.06 * w) / 1.06;
+        d[i] = last * 2.4;
+      }
+      return buf;
+    },
+
+    _tone(ctx, f0, f1, dur, type, vol, delaySec) {
+      const now = ctx.currentTime + (delaySec || 0);
+      const osc = this._track(ctx.createOscillator());
+      const gain = this._track(ctx.createGain());
+      osc.type = type || 'sine';
+      osc.frequency.setValueAtTime(f0, now);
+      if (f1 && f1 !== f0) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, f1), now + dur);
+      }
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(vol || 0.05, now + Math.min(0.08, dur * 0.25));
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.05);
+    },
+
+    playCue(cutsceneId) {
+      this.stopAll();
+      const ctx = this._ensureCtx();
+      if (!ctx) return;
+      const id = String(cutsceneId || 'LAUNCH').toUpperCase();
+      try {
+        const now = ctx.currentTime;
+        if (id === 'LAUNCH') {
+          // Ignition rumble
+          const src = this._track(ctx.createBufferSource());
+          src.buffer = this._makePinkNoise(ctx, 3.0);
+          const lp = this._track(ctx.createBiquadFilter());
+          lp.type = 'lowpass';
+          lp.frequency.setValueAtTime(140, now);
+          lp.frequency.exponentialRampToValueAtTime(420, now + 1.3);
+          lp.frequency.exponentialRampToValueAtTime(95, now + 2.9);
+          const g = this._track(ctx.createGain());
+          g.gain.setValueAtTime(0.001, now);
+          g.gain.linearRampToValueAtTime(0.14, now + 0.4);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + 2.95);
+          src.connect(lp); lp.connect(g); g.connect(ctx.destination);
+          src.start(now); src.stop(now + 3.0);
+
+          // Fairing snap at t=2.5s
+          this._schedule(2500, () => {
+            const c2 = this._ensureCtx(); if (!c2) return;
+            this._tone(c2, 220, 58, 0.18, 'triangle', 0.11, 0);
+            this._tone(c2, 820, 410, 0.12, 'sine', 0.045, 0.02);
+          });
+          // Clean orbital resolve chord
+          this._schedule(3400, () => {
+            const c2 = this._ensureCtx(); if (!c2) return;
+            [261.63, 329.63, 392.0, 523.25].forEach((f, idx) => {
+              this._tone(c2, f, f * 1.003, 2.2, 'triangle', 0.032, idx * 0.1);
+            });
+          });
+        } else if (id === 'CAMERA_DIVE') {
+          // Orbital swoosh
+          const src = this._track(ctx.createBufferSource());
+          src.buffer = this._makePinkNoise(ctx, 1.8);
+          const bp = this._track(ctx.createBiquadFilter());
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(640, now);
+          bp.frequency.exponentialRampToValueAtTime(220, now + 1.7);
+          bp.Q.value = 1.6;
+          const g = this._track(ctx.createGain());
+          g.gain.setValueAtTime(0.001, now);
+          g.gain.linearRampToValueAtTime(0.08, now + 0.45);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + 1.75);
+          src.connect(bp); bp.connect(g); g.connect(ctx.destination);
+          src.start(now); src.stop(now + 1.8);
+
+          // Spectral lock chimes for Zones A, B, C
+          [2000, 2850, 3700].forEach((ms, i) => {
+            this._schedule(ms, () => {
+              const c2 = this._ensureCtx(); if (!c2) return;
+              const notes = [523.25, 659.25, 783.99];
+              this._tone(c2, notes[i], notes[i] * 1.008, 0.36, 'sine', 0.055, 0);
+              this._tone(c2, notes[i] * 1.5, notes[i] * 1.5, 0.2, 'triangle', 0.028, 0.06);
+            });
+          });
+        } else if (id === 'DOWNLINK_BEAM') {
+          // High-altitude wind sweep
+          const src = this._track(ctx.createBufferSource());
+          src.buffer = this._makePinkNoise(ctx, 2.0);
+          const bp = this._track(ctx.createBiquadFilter());
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(880, now);
+          bp.frequency.exponentialRampToValueAtTime(260, now + 1.9);
+          bp.Q.value = 1.3;
+          const g = this._track(ctx.createGain());
+          g.gain.setValueAtTime(0.001, now);
+          g.gain.linearRampToValueAtTime(0.085, now + 0.5);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + 1.95);
+          src.connect(bp); bp.connect(g); g.connect(ctx.destination);
+          src.start(now); src.stop(now + 2.0);
+
+          // Shimmering data-beam hum
+          this._schedule(2300, () => {
+            const c2 = this._ensureCtx(); if (!c2) return;
+            this._tone(c2, 220, 660, 0.4, 'sine', 0.038, 0);
+            this._tone(c2, 330, 332, 2.4, 'triangle', 0.042, 0.12);
+            this._tone(c2, 660, 658, 2.4, 'sine', 0.03, 0.12);
+            for (let k = 0; k < 5; k++) {
+              this._tone(c2, 880 + (k % 3) * 220, 880 + (k % 3) * 220, 0.08, 'sine', 0.02, 0.35 + k * 0.3);
+            }
+          });
+        } else if (id === 'TWIN_ISLAND') {
+          // Warm sunlit wind & water resolve
+          const src = this._track(ctx.createBufferSource());
+          src.buffer = this._makePinkNoise(ctx, 2.6);
+          const lp = this._track(ctx.createBiquadFilter());
+          lp.type = 'lowpass';
+          lp.frequency.setValueAtTime(340, now);
+          lp.frequency.linearRampToValueAtTime(620, now + 2.5);
+          const g = this._track(ctx.createGain());
+          g.gain.setValueAtTime(0.001, now);
+          g.gain.linearRampToValueAtTime(0.055, now + 0.8);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + 2.55);
+          src.connect(lp); lp.connect(g); g.connect(ctx.destination);
+          src.start(now); src.stop(now + 2.6);
+
+          this._schedule(1900, () => {
+            const c2 = this._ensureCtx(); if (!c2) return;
+            [261.63, 329.63, 392.0, 493.88, 587.33].forEach((f, idx) => {
+              this._tone(c2, f, f, 3.4, 'triangle', 0.03, idx * 0.14);
+            });
+          });
+        }
+      } catch (e) {}
+    }
+  };
+
+  function speakNarration(text, speaker) {
+    if (!text || !isSoundEnabled()) return;
+    try {
+      if (global.OrbitVoiceDirector && typeof global.OrbitVoiceDirector.speak === 'function') {
+        global.OrbitVoiceDirector.speak(text, { speaker: speaker || 'KAYA', priority: 'high', force: true });
+      }
+    } catch (e) {}
+  }
+
+  function stopNarration() {
+    try {
+      if (global.OrbitVoiceDirector && typeof global.OrbitVoiceDirector.stop === 'function') {
+        global.OrbitVoiceDirector.stop();
+      } else if (global.speechSynthesis && typeof global.speechSynthesis.cancel === 'function') {
+        global.speechSynthesis.cancel();
+      }
+    } catch (e) {}
+  }
+
+  // ==========================================================================
+  // 5. FULL-HD CINEMA OVERLAY & REEL MODAL STYLES
+  // ==========================================================================
+  function injectStyles() {
+    if (typeof document === 'undefined' || document.getElementById('v85-hd-cutscene-styles')) return;
+    const style = document.createElement('style');
+    style.id = 'v85-hd-cutscene-styles';
+    style.textContent = `
+      #v85-hd-cutscene-stage {
+        position: fixed;
+        inset: 0;
+        z-index: ${OVERLAY_Z};
+        background: #02040a;
+        display: none;
+        overflow: hidden;
+        user-select: none;
+        font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      }
+      #v85-hd-cutscene-stage.active {
+        display: block;
+      }
+      #v85-hd-cutscene-canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        image-rendering: auto;
+      }
+      .v85-matte-top, .v85-matte-bot {
+        position: absolute;
+        left: 0;
+        right: 0;
+        background: #000000;
+        z-index: 4;
+        transition: transform 420ms cubic-bezier(0.05, 0.7, 0.1, 1);
+        pointer-events: none;
+      }
+      .v85-matte-top {
+        top: 0;
+        height: 11vh;
+        min-height: 54px;
+        max-height: 104px;
+        transform: translateY(-100%);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 clamp(18px, 3vw, 40px);
+        pointer-events: auto;
+      }
+      .v85-matte-bot {
+        bottom: 0;
+        height: 13vh;
+        min-height: 74px;
+        max-height: 124px;
+        transform: translateY(100%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 0 clamp(18px, 4vw, 56px);
+        gap: 10px;
+      }
+      #v85-hd-cutscene-stage.bars-in .v85-matte-top,
+      #v85-hd-cutscene-stage.bars-in .v85-matte-bot {
+        transform: translateY(0);
+      }
+      .v85-cam-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, monospace;
+        font-size: 12px;
+        letter-spacing: 0.1em;
+        color: rgba(226, 232, 240, 0.9);
+      }
+      .v85-rec-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        background: #ef4444;
+        box-shadow: 0 0 8px rgba(239, 68, 68, 0.75);
+        animation: v85RecPulse 1.4s ease-in-out infinite;
+      }
+      @keyframes v85RecPulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.35; }
+      }
+      .v85-timecode {
+        color: rgba(148, 163, 184, 0.85);
+        font-variant-numeric: tabular-nums;
+      }
+      .v85-skip-btn {
+        appearance: none;
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        background: rgba(15, 23, 42, 0.65);
+        color: #f1f5f9;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        padding: 7px 14px;
+        border-radius: 999px;
+        cursor: pointer;
+        backdrop-filter: blur(8px);
+        transition: background 150ms ease, border-color 150ms ease, transform 150ms ease;
+      }
+      .v85-skip-btn:hover {
+        background: rgba(30, 41, 59, 0.9);
+        border-color: rgba(255, 255, 255, 0.38);
+      }
+      .v85-skip-btn:active {
+        transform: scale(0.97);
+      }
+      .v85-subtitle-box {
+        max-width: min(860px, 88vw);
+        text-align: center;
+        color: #f8fafc;
+        font-size: clamp(14px, 1.45vw, 19px);
+        font-weight: 500;
+        line-height: 1.4;
+        letter-spacing: 0.01em;
+        padding: 6px 18px;
+        border-radius: 8px;
+        background: linear-gradient(180deg, rgba(2, 6, 16, 0.55) 0%, rgba(2, 6, 16, 0.88) 100%);
+        text-shadow: 0 2px 10px rgba(0, 0, 0, 0.9);
+      }
+      .v85-progress-track {
+        width: min(520px, 72vw);
+        height: 3px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.14);
+        overflow: hidden;
+      }
+      .v85-progress-fill {
+        width: 0%;
+        height: 100%;
+        background: linear-gradient(90deg, #38bdf8, #f8fafc);
+        border-radius: 999px;
+      }
+      .v85-fade-veil {
+        position: absolute;
+        inset: 0;
+        background: #000000;
+        z-index: 6;
+        pointer-events: none;
+        opacity: 0;
+      }
+
+      /* Upgraded Dark-Glass Ara Sahneler Reel Modal */
+      #v85-reel-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: ${REEL_Z};
+        background: rgba(2, 6, 18, 0.78);
+        backdrop-filter: blur(14px);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      }
+      #v85-reel-backdrop.open {
+        display: flex;
+      }
+      .v85-reel-shell {
+        width: min(920px, 95vw);
+        max-height: 90vh;
+        overflow-y: auto;
+        background: linear-gradient(160deg, rgba(15, 23, 42, 0.94) 0%, rgba(8, 13, 28, 0.96) 100%);
+        border: 1px solid rgba(148, 163, 184, 0.22);
+        border-radius: 20px;
+        box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65);
+        padding: clamp(20px, 3vw, 30px);
+        color: #f8fafc;
+        animation: v85ModalIn 280ms cubic-bezier(0.05, 0.7, 0.1, 1);
+      }
+      @keyframes v85ModalIn {
+        from { opacity: 0; transform: translateY(14px) scale(0.985); }
+        to { opacity: 1; transform: translateY(0) scale(1); }
+      }
+      .v85-reel-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 22px;
+      }
+      .v85-reel-title {
+        font-size: clamp(18px, 2vw, 23px);
+        font-weight: 700;
+        letter-spacing: -0.015em;
+        color: #f8fafc;
+      }
+      .v85-reel-sub {
+        margin-top: 4px;
+        font-size: 13px;
+        color: #94a3b8;
+      }
+      .v85-reel-close {
+        appearance: none;
+        border: 1px solid rgba(148, 163, 184, 0.25);
+        background: rgba(30, 41, 59, 0.65);
+        color: #e2e8f0;
+        font-size: 13px;
+        font-weight: 600;
+        padding: 8px 14px;
+        border-radius: 10px;
+        cursor: pointer;
+        transition: background 150ms ease, border-color 150ms ease;
+      }
+      .v85-reel-close:hover {
+        background: rgba(51, 65, 85, 0.85);
+        border-color: rgba(226, 232, 240, 0.4);
+      }
+      .v85-reel-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 14px;
+      }
+      .v85-reel-card {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 16px;
+        border-radius: 14px;
+        background: rgba(15, 23, 42, 0.72);
+        border: 1px solid rgba(148, 163, 184, 0.16);
+        transition: transform 180ms cubic-bezier(0.2, 0, 0, 1), border-color 180ms ease, background 180ms ease;
+      }
+      .v85-reel-card:hover {
+        transform: translateY(-3px);
+        border-color: var(--accent, #38bdf8);
+        background: rgba(22, 33, 58, 0.86);
+      }
+      .v85-reel-card-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .v85-reel-stage {
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        color: var(--accent, #38bdf8);
+      }
+      .v85-reel-dur {
+        font-family: ui-monospace, Menlo, monospace;
+        font-size: 11px;
+        color: #cbd5e1;
+        background: rgba(255, 255, 255, 0.08);
+        padding: 2px 7px;
+        border-radius: 999px;
+      }
+      .v85-reel-name {
+        font-size: 15.5px;
+        font-weight: 700;
+        color: #f8fafc;
+      }
+      .v85-reel-desc {
+        font-size: 12.5px;
+        line-height: 1.45;
+        color: #94a3b8;
+        flex: 1;
+      }
+      .v85-reel-meta {
+        font-size: 11px;
+        font-weight: 600;
+      }
+      .v85-reel-play-btn {
+        appearance: none;
+        width: 100%;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.07);
+        color: #f8fafc;
+        font-size: 12.5px;
+        font-weight: 600;
+        padding: 9px 12px;
+        border-radius: 10px;
+        cursor: pointer;
+        transition: background 150ms ease, border-color 150ms ease;
+      }
+      .v85-reel-play-btn:hover {
+        background: var(--accent, #38bdf8);
+        border-color: transparent;
+        color: #020617;
+      }
+      .v85-reel-footer {
+        margin-top: 20px;
+        padding-top: 16px;
+        border-top: 1px solid rgba(148, 163, 184, 0.14);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .v85-reel-hint {
+        font-size: 12px;
+        color: #94a3b8;
+      }
+      .v85-reel-all-btn {
+        appearance: none;
+        border: none;
+        background: linear-gradient(135deg, #38bdf8 0%, #2563eb 100%);
+        color: #ffffff;
+        font-size: 13px;
+        font-weight: 700;
+        padding: 10px 18px;
+        border-radius: 10px;
+        cursor: pointer;
+        box-shadow: 0 8px 24px rgba(37, 99, 235, 0.35);
+        transition: transform 150ms ease, filter 150ms ease;
+      }
+      .v85-reel-all-btn:hover {
+        filter: brightness(1.08);
+        transform: translateY(-1px);
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  // ==========================================================================
+  // 6. HD STAGE DOM & PLAYBACK LOOP
+  // ==========================================================================
+  let stageEl = null;
+  let canvasEl = null;
+  let ctx2d = null;
+  let camTagEl = null;
+  let timecodeEl = null;
+  let skipBtnEl = null;
+  let subtitleEl = null;
+  let progressEl = null;
+  let fadeEl = null;
+  let activeSession = null;
+
+  function ensureStageDOM() {
+    injectStyles();
+    if (stageEl && document.body.contains(stageEl)) return stageEl;
+
+    stageEl = document.createElement('div');
+    stageEl.id = 'v85-hd-cutscene-stage';
+    stageEl.setAttribute('role', 'dialog');
+    stageEl.setAttribute('aria-modal', 'true');
+    stageEl.innerHTML = `
+      <canvas id="v85-hd-cutscene-canvas"></canvas>
+      <div class="v85-matte-top">
+        <div class="v85-cam-pill">
+          <span class="v85-rec-dot"></span>
+          <span id="v85-cam-tag">CAM-01 // FIRLATMA</span>
+          <span class="v85-timecode" id="v85-timecode">T+00.0s</span>
+        </div>
+        <button type="button" class="v85-skip-btn" id="v85-btn-skip">[SPACE / ESC] Atla »</button>
+      </div>
+      <div class="v85-matte-bot">
+        <div class="v85-subtitle-box" id="v85-subtitle-box"></div>
+        <div class="v85-progress-track"><div class="v85-progress-fill" id="v85-progress-fill"></div></div>
+      </div>
+      <div class="v85-fade-veil" id="v85-fade-veil"></div>
+    `;
+    document.body.appendChild(stageEl);
+
+    canvasEl = stageEl.querySelector('#v85-hd-cutscene-canvas');
+    ctx2d = canvasEl.getContext('2d', { alpha: false });
+    camTagEl = stageEl.querySelector('#v85-cam-tag');
+    timecodeEl = stageEl.querySelector('#v85-timecode');
+    skipBtnEl = stageEl.querySelector('#v85-btn-skip');
+    subtitleEl = stageEl.querySelector('#v85-subtitle-box');
+    progressEl = stageEl.querySelector('#v85-progress-fill');
+    fadeEl = stageEl.querySelector('#v85-fade-veil');
+
+    skipBtnEl.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      skipCutscene();
+    });
+
+    return stageEl;
+  }
+
+  function resizeHDCanvas() {
+    if (!canvasEl) return { W: 1280, H: 720 };
+    const dpr = Math.min(global.devicePixelRatio || 1, 1.5);
+    const clientW = Math.max(640, global.innerWidth || 1280);
+    const clientH = Math.max(360, global.innerHeight || 720);
+    const W = Math.min(MAX_CANVAS_W, Math.round(clientW * dpr));
+    const H = Math.min(MAX_CANVAS_H, Math.round(clientH * dpr));
+    if (canvasEl.width !== W || canvasEl.height !== H) {
+      canvasEl.width = W;
+      canvasEl.height = H;
+    }
+    if (ctx2d) {
+      ctx2d.imageSmoothingEnabled = true;
+      if ('imageSmoothingQuality' in ctx2d) ctx2d.imageSmoothingQuality = 'high';
+    }
+    return { W, H };
+  }
+
+  function drawCinemaPostFX(ctx, W, H, t) {
+    // Subtle optical vignette
+    ctx.save();
+    const vig = ctx.createRadialGradient(W * 0.5, H * 0.5, Math.min(W, H) * 0.34, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, 'rgba(0,0,0,0.42)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, W, H);
+
+    // Delicate monochrome film grain
+    const grain = getFilmGrainCanvas();
+    if (grain) {
+      const pat = ctx.createPattern(grain, 'repeat');
+      if (pat) {
+        ctx.globalAlpha = 0.032;
+        const ox = Math.floor((t * 37) % 128);
+        const oy = Math.floor((t * 53) % 128);
+        ctx.translate(-ox, -oy);
+        ctx.fillStyle = pat;
+        ctx.fillRect(ox, oy, W + 128, H + 128);
+      }
+    }
+    ctx.restore();
+  }
+
+  function cleanupSession(skipped) {
+    if (!activeSession) return;
+    const sess = activeSession;
+    activeSession = null;
+
+    if (sess.rafId) cancelAnimationFrame(sess.rafId);
+    if (sess.onKeyDown) global.removeEventListener('keydown', sess.onKeyDown, true);
+    if (sess.onResize) global.removeEventListener('resize', sess.onResize);
+    CinemaAudio.stopAll();
+    if (skipped) stopNarration();
+
+    if (stageEl) {
+      stageEl.classList.remove('bars-in');
+      stageEl.classList.remove('active');
+    }
+
+    if (typeof sess.onComplete === 'function' && !sess.completed) {
+      sess.completed = true;
+      try {
+        sess.onComplete({ id: sess.id, skipped: !!skipped, elapsed: sess.elapsed });
+      } catch (e) {
+        console.error('[OrbitV85CutsceneCore] onComplete error:', e);
+      }
+    }
+  }
+
+  function playCutscene(cutsceneId, optsOrCb, maybeCb) {
+    const id = String(cutsceneId || 'LAUNCH').trim().toUpperCase();
+    const opts = (optsOrCb && typeof optsOrCb === 'object') ? optsOrCb : {};
+    const onComplete = typeof optsOrCb === 'function' ? optsOrCb : (typeof maybeCb === 'function' ? maybeCb : null);
+
+    // Never block headless automated test suites unless explicitly forced
+    if (isTestMode() && !opts.forceInTestMode) {
+      if (onComplete) {
+        try { onComplete({ id: id, skipped: true, reason: 'test_mode' }); } catch (e) {}
+      }
+      return false;
+    }
+
+    const meta = CATALOG.find((c) => c.id === id) || CATALOG[0];
+    const registered = sceneRegistry.get(meta.id) || null;
+
+    if (activeSession) cleanupSession(true);
+    closeReelModal();
+    ensureStageDOM();
+
+    const isTR = isTurkishActive();
+    const state = {
+      isTR: isTR,
+      hangarCfg: getHangarConfig(),
+      chronicle: getChronicleStats(),
+      seed: Number(opts.seed) || 8501
+    };
+
+    const duration = Number(opts.duration) > 1.5
+      ? Number(opts.duration)
+      : ((registered && registered.durationSec) ? registered.durationSec : meta.duration);
+
+    const subtitles = isTR ? meta.subtitlesTR : meta.subtitlesEN;
+    camTagEl.textContent = isTR ? meta.camTagTR : meta.camTagEN;
+    timecodeEl.textContent = 'T+00.0s';
+    skipBtnEl.textContent = isTR ? '[SPACE / ESC] Atla »' : '[SPACE / ESC] Skip »';
+    subtitleEl.textContent = subtitles[0] ? subtitles[0].text : (isTR ? meta.titleTR : meta.titleEN);
+    progressEl.style.width = '0%';
+    fadeEl.style.opacity = '1';
+
+    let dims = resizeHDCanvas();
+    stageEl.classList.add('active');
+    requestAnimationFrame(() => {
+      if (stageEl) stageEl.classList.add('bars-in');
+    });
+
+    if (!opts.silent) {
+      CinemaAudio.playCue(meta.id);
+      speakNarration(isTR ? meta.voiceTR : meta.voiceEN, meta.speaker);
+    }
+
+    const session = {
+      id: meta.id,
+      duration: duration,
+      elapsed: 0,
+      lastTs: 0,
+      rafId: 0,
+      onComplete: onComplete,
+      completed: false,
+      onKeyDown: null,
+      onResize: null
+    };
+
+    session.onKeyDown = function (e) {
+      if (activeSession !== session) return;
+      if (e.code === 'Space' || e.code === 'Escape' || e.key === ' ' || e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        cleanupSession(true);
+      }
+    };
+    session.onResize = function () {
+      if (activeSession !== session) return;
+      dims = resizeHDCanvas();
+    };
+
+    global.addEventListener('keydown', session.onKeyDown, true);
+    global.addEventListener('resize', session.onResize);
+    activeSession = session;
+
+    function tick(ts) {
+      if (activeSession !== session) return;
+      if (!session.lastTs) session.lastTs = ts;
+      const dt = clamp((ts - session.lastTs) / 1000, 0.001, 0.06);
+      session.lastTs = ts;
+      session.elapsed += dt;
+
+      const t = session.elapsed;
+      const normT = clamp(t / session.duration, 0, 1);
+      const W = dims.W;
+      const H = dims.H;
+
+      if (ctx2d) {
+        ctx2d.save();
+        try {
+          if (registered && typeof registered.render === 'function') {
+            registered.render(ctx2d, W, H, t, normT, state);
+          } else {
+            renderFallbackHDScene(ctx2d, W, H, t, normT, meta);
+          }
+        } catch (err) {
+          console.error('[OrbitV85CutsceneCore] scene render error:', err);
+          renderFallbackHDScene(ctx2d, W, H, t, normT, meta);
+        }
+        ctx2d.restore();
+        drawCinemaPostFX(ctx2d, W, H, t);
+      }
+
+      timecodeEl.textContent = 'T+' + t.toFixed(1).padStart(4, '0') + 's';
+      progressEl.style.width = (normT * 100).toFixed(2) + '%';
+
+      for (let i = 0; i < subtitles.length; i++) {
+        const sub = subtitles[i];
+        if (t >= sub.from && t <= sub.to + 0.18) {
+          if (subtitleEl.textContent !== sub.text) subtitleEl.textContent = sub.text;
+          break;
+        }
+      }
+
+      let veil = 0;
+      if (t < 0.36) veil = 1 - easeOutCubic(t / 0.36);
+      else if (t > session.duration - 0.45) veil = smoothstep(session.duration - 0.45, session.duration, t);
+      fadeEl.style.opacity = veil.toFixed(3);
+
+      if (t >= session.duration) {
+        cleanupSession(false);
+        return;
+      }
+      session.rafId = requestAnimationFrame(tick);
+    }
+
+    session.rafId = requestAnimationFrame(tick);
+    return true;
+  }
+
+  function skipCutscene() {
+    if (!activeSession) return false;
+    cleanupSession(true);
+    return true;
+  }
+
+  function isPlaying() {
+    return Boolean(activeSession);
+  }
+
+  // ==========================================================================
+  // 7. UPGRADED DARK-GLASS "ARA SAHNELER" REEL MODAL
+  // ==========================================================================
+  let reelEl = null;
+
+  function closeReelModal() {
+    if (reelEl) reelEl.classList.remove('open');
+  }
+
+  function playFullReelSequence(idx) {
+    const i = idx || 0;
+    if (i >= CATALOG.length) return;
+    playCutscene(CATALOG[i].id, {}, (res) => {
+      if (res && res.skipped) return;
+      setTimeout(() => playFullReelSequence(i + 1), 120);
+    });
+  }
+
+  function openReelModal() {
+    if (typeof document === 'undefined') return;
+    injectStyles();
+    if (!reelEl || !document.body.contains(reelEl)) {
+      reelEl = document.createElement('div');
+      reelEl.id = 'v85-reel-backdrop';
+      reelEl.setAttribute('role', 'dialog');
+      reelEl.setAttribute('aria-modal', 'true');
+      document.body.appendChild(reelEl);
+      reelEl.addEventListener('click', (e) => {
+        if (e.target === reelEl) closeReelModal();
+      });
+    }
+
+    const isTR = isTurkishActive();
+    const upgrade = getActiveUpgradeBadge(getHangarConfig(), isTR);
+    const stats = getChronicleStats();
+
+    const cardsHtml = CATALOG.map((c, idx) => {
+      const reg = sceneRegistry.get(c.id);
+      const dur = (reg && reg.durationSec) ? reg.durationSec : c.duration;
+      const stageTag = isTR ? c.stageTagTR : c.stageTagEN;
+      const title = isTR ? c.titleTR : c.titleEN;
+      const desc = (isTR ? c.subtitlesTR : c.subtitlesEN)[0].text;
+      const metaLine = c.id === 'LAUNCH'
+        ? `<div class="v85-reel-meta" style="color:${upgrade.color};">${isTR ? 'Hangar:' : 'Hangar:'} ${upgrade.label}</div>`
+        : (c.id === 'TWIN_ISLAND'
+          ? `<div class="v85-reel-meta" style="color:#6ee7b7;">${stats.hasLiveData ? ((isTR ? 'Canlı Oran: ' : 'Live Ratio: ') + stats.latestRatio) : (isTR ? 'Canlı Vadi İstatistiği' : 'Live Valley Telemetry')}</div>`
+          : '');
+
+      return `
+        <div class="v85-reel-card" style="--accent:${c.accent};">
+          <div class="v85-reel-card-top">
+            <span class="v85-reel-stage">${stageTag}</span>
+            <span class="v85-reel-dur">0${idx + 1} • ${dur.toFixed(1)}s</span>
+          </div>
+          <div class="v85-reel-name">${title}</div>
+          <div class="v85-reel-desc">${desc}</div>
+          ${metaLine}
+          <button type="button" class="v85-reel-play-btn" data-v85-play="${c.id}">▶ ${isTR ? 'Sahneyi Oynat' : 'Play Scene'}</button>
+        </div>
+      `;
+    }).join('');
+
+    reelEl.innerHTML = `
+      <div class="v85-reel-shell">
+        <div class="v85-reel-header">
+          <div>
+            <div class="v85-reel-title">🎬 ${isTR ? 'Ara Sahneler' : 'Mission Cinematics'}</div>
+            <div class="v85-reel-sub">${isTR ? 'Görevin 4 sinematik sahnesini yüksek çözünürlükte dilediğiniz zaman izleyin.' : 'Watch all 4 high-definition mission cinematics anytime.'}</div>
+          </div>
+          <button type="button" class="v85-reel-close" id="v85-reel-close">${isTR ? 'Kapat ✕' : 'Close ✕'}</button>
+        </div>
+        <div class="v85-reel-grid">${cardsHtml}</div>
+        <div class="v85-reel-footer">
+          <div class="v85-reel-hint">${isTR ? 'Oynatma sırasında <strong>SPACE</strong> veya <strong>ESC</strong> ile anında geçebilirsiniz.' : 'Press <strong>SPACE</strong> or <strong>ESC</strong> anytime during playback to skip.'}</div>
+          <button type="button" class="v85-reel-all-btn" id="v85-reel-play-all">▶ ${isTR ? 'Tümünü Sırayla İzle (4 Sahne)' : 'Play Full Reel (4 Scenes)'}</button>
+        </div>
+      </div>
+    `;
+
+    reelEl.querySelector('#v85-reel-close').addEventListener('click', closeReelModal);
+    reelEl.querySelector('#v85-reel-play-all').addEventListener('click', () => {
+      closeReelModal();
+      playFullReelSequence(0);
+    });
+    reelEl.querySelectorAll('[data-v85-play]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cid = btn.getAttribute('data-v85-play');
+        closeReelModal();
+        playCutscene(cid);
+      });
+    });
+
+    reelEl.classList.add('open');
+  }
+
+  if (typeof global.addEventListener === 'function') {
+    global.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !activeSession && reelEl && reelEl.classList.contains('open')) {
+        e.preventDefault();
+        closeReelModal();
+      }
+    });
+  }
+
+  // ==========================================================================
+  // 8. WRAP window.Pixel3DCutsceneDirector CLEANLY
+  // ==========================================================================
+  function patchDirector() {
+    const dir = global.Pixel3DCutsceneDirector;
+    if (!dir || typeof dir !== 'object') {
+      global.Pixel3DCutsceneDirector = {
+        play: playCutscene,
+        skip: skipCutscene,
+        isPlaying: isPlaying,
+        openReelMenu: openReelModal,
+        openReelModal: openReelModal,
+        closeReelMenu: closeReelModal,
+        getCatalog: getCatalog,
+        list: getCatalog,
+        playFullReelSequence: playFullReelSequence
+      };
+      return true;
+    }
+
+    if (dir.__v85HDWrapped) return true;
+    dir.__v85HDWrapped = true;
+    dir.play = playCutscene;
+    dir.skip = skipCutscene;
+    dir.isPlaying = isPlaying;
+    dir.openReelMenu = openReelModal;
+    dir.openReelModal = openReelModal;
+    dir.closeReelMenu = closeReelModal;
+    dir.getCatalog = getCatalog;
+    dir.list = getCatalog;
+    dir.playFullReelSequence = playFullReelSequence;
+
+    // Update existing Ara Sahneler button tooltips so zero pixelated/dev labels appear
+    try {
+      const btnTop = typeof document !== 'undefined' ? document.getElementById('btn-orbit-cutscenes-reel') : null;
+      if (btnTop) btnTop.title = isTurkishActive() ? 'Ara Sahneler' : 'Mission Cinematics';
+      const btnStart = typeof document !== 'undefined' ? document.getElementById('btn-start-cutscenes-reel') : null;
+      if (btnStart) btnStart.title = isTurkishActive() ? 'Ara Sahneleri İzle' : 'Watch Mission Cinematics';
+    } catch (e) {}
+
+    return true;
+  }
+
+  patchDirector();
+  if (typeof document !== 'undefined' && document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', patchDirector, { once: true });
+  }
+
+  // ==========================================================================
+  // 9. PUBLIC EXPORT
+  // ==========================================================================
+  global.OrbitV85CutsceneCore = {
+    version: '8.5.0',
+    registerScene: registerScene,
+    getScene: getScene,
+    isTurkishActive: isTurkishActive,
+    getHangarConfig: getHangarConfig,
+    drawTurkishOrNeutralFlag: drawTurkishOrNeutralFlag,
+    drawEditorialSubtitle: drawEditorialSubtitle,
+    playCue: function (id) { CinemaAudio.playCue(id); },
+    getCatalog: getCatalog,
+    getChronicleStats: getChronicleStats,
+    play: playCutscene,
+    skip: skipCutscene,
+    isPlaying: isPlaying,
+    openReelModal: openReelModal,
+    closeReelModal: closeReelModal,
+    playFullReelSequence: playFullReelSequence
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+
+<script data-addon="v8_05b_cutscenes_space.js">
+/* ============================================================================
+ * ORBIT-DIAGNOSIS & Oran Laboratuvarı V8.5 — HD Space & Orbital Cutscenes
+ * File: v8_05b_cutscenes_space.js
+ * Scenes:
+ *   1. LAUNCH      (6.5s) — Hangar Exit, Rocket Ignition, Ascent & Fairing Sep
+ *   2. CAMERA_DIVE (6.5s) — Orbital Nadir Lock, Cloud Dive & Anatolian NDVI/NDWI
+ * ============================================================================ */
+(function (global) {
+  'use strict';
+
+  // ── Math & Easing Helpers ──────────────────────────────────────────────────
+  function clamp(v, lo, hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+  }
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+  function smoothstep(e0, e1, x) {
+    const t = clamp((x - e0) / (e1 - e0 || 1e-6), 0, 1);
+    return t * t * (3 - 2 * t);
+  }
+  function easeOutCubic(t) {
+    const u = 1 - clamp(t, 0, 1);
+    return 1 - u * u * u;
+  }
+  function easeInCubic(t) {
+    const u = clamp(t, 0, 1);
+    return u * u * u;
+  }
+  function easeInOutCubic(t) {
+    const u = clamp(t, 0, 1);
+    return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+  }
+  function easeOutExpo(t) {
+    const u = clamp(t, 0, 1);
+    return u >= 1 ? 1 : 1 - Math.pow(2, -10 * u);
+  }
+  function mulberry32(seed) {
+    let a = (seed >>> 0) || 0x9e3779b9;
+    return function () {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function mixColor(c1, c2, t) {
+    const u = clamp(t, 0, 1);
+    const r = Math.round(lerp(c1[0], c2[0], u));
+    const g = Math.round(lerp(c1[1], c2[1], u));
+    const b = Math.round(lerp(c1[2], c2[2], u));
+    return 'rgb(' + r + ',' + g + ',' + b + ')';
+  }
+  function rgba(c, a) {
+    return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + clamp(a, 0, 1).toFixed(3) + ')';
+  }
+
+  // ── Precomputed Procedural Data (Zero per-frame GC churn) ──────────────────
+  const STAR_PALETTE = [
+    [255, 244, 232], // G-type warm white
+    [226, 238, 255], // A/B-type crisp blue-white
+    [255, 214, 170], // K-type amber
+    [196, 222, 255], // O-type cool sapphire
+    [255, 255, 255]  // Pure white
+  ];
+
+  const STARS = (function () {
+    const rng = mulberry32(85012026);
+    const arr = [];
+    for (let i = 0; i < 240; i++) {
+      const layer = i < 140 ? 0 : (i < 205 ? 1 : 2);
+      arr.push({
+        x: rng(),
+        y: rng(),
+        r: layer === 0 ? 0.55 + rng() * 0.65 : (layer === 1 ? 0.9 + rng() * 0.85 : 1.3 + rng() * 1.1),
+        layer: layer,
+        col: STAR_PALETTE[Math.floor(rng() * STAR_PALETTE.length)],
+        phase: rng() * Math.PI * 2,
+        speed: 1.2 + rng() * 2.8,
+        baseAlpha: layer === 0 ? 0.45 + rng() * 0.35 : (layer === 1 ? 0.65 + rng() * 0.3 : 0.82 + rng() * 0.18)
+      });
+    }
+    return arr;
+  })();
+
+  const SMOKE_PUFFS = (function () {
+    const rng = mulberry32(85024411);
+    const arr = [];
+    for (let i = 0; i < 48; i++) {
+      arr.push({
+        side: i % 2 === 0 ? -1 : 1,
+        spread: 0.15 + rng() * 1.15,
+        speed: 0.45 + rng() * 0.95,
+        size: 0.6 + rng() * 1.15,
+        phase: rng(),
+        warmth: rng()
+      });
+    }
+    return arr;
+  })();
+
+  const DIVE_CLOUDS = (function () {
+    const rng = mulberry32(85039917);
+    const arr = [];
+    for (let i = 0; i < 42; i++) {
+      const angle = (i / 42) * Math.PI * 2 + (rng() - 0.5) * 0.35;
+      const dist = 0.12 + Math.pow(rng(), 0.72) * 0.88;
+      arr.push({
+        angle: angle,
+        dist: dist,
+        depth: rng(), // 0 = near, 1 = far
+        radius: 0.08 + rng() * 0.14,
+        aspect: 1.35 + rng() * 0.65,
+        puffs: 3 + Math.floor(rng() * 3),
+        seed: rng() * 10
+      });
+    }
+    arr.sort(function (a, b) { return b.depth - a.depth; });
+    return arr;
+  })();
+
+  // ── State & Config Helpers ─────────────────────────────────────────────────
+  function resolveIsTR(state) {
+    if (state && typeof state.isTR === 'boolean') return state.isTR;
+    try {
+      if (global.OrbitV85CutsceneCore && typeof global.OrbitV85CutsceneCore.isTurkishActive === 'function') {
+        return !!global.OrbitV85CutsceneCore.isTurkishActive();
+      }
+      if (global.ORAN_I18N && typeof global.ORAN_I18N.getLang === 'function') {
+        return String(global.ORAN_I18N.getLang()).toLowerCase().indexOf('tr') === 0;
+      }
+    } catch (_) {}
+    return true;
+  }
+
+  function resolveHangarCfg(state) {
+    if (state && state.hangarCfg && typeof state.hangarCfg === 'object') {
+      return state.hangarCfg;
+    }
+    try {
+      if (global.OrbitV85CutsceneCore && typeof global.OrbitV85CutsceneCore.getHangarConfig === 'function') {
+        const cfg = global.OrbitV85CutsceneCore.getHangarConfig();
+        if (cfg) return cfg;
+      }
+      if (global.OrbitSatelliteHangar && typeof global.OrbitSatelliteHangar.getConfig === 'function') {
+        const cfg = global.OrbitSatelliteHangar.getConfig();
+        if (cfg) return cfg;
+      }
+    } catch (_) {}
+    return { solar: 'standard', optics: 'standard', propellant: 'standard' };
+  }
+
+  // ── Shared Cinematic Drawing Primitives ────────────────────────────────────
+  function drawMultiDepthStarfield(ctx, W, H, alpha, driftY, t) {
+    if (alpha <= 0.005) return;
+    ctx.save();
+
+    // Subtle inclined Milky Way galactic dust ribbon
+    if (alpha > 0.15) {
+      ctx.save();
+      ctx.translate(W * 0.55, H * 0.32);
+      ctx.rotate(-0.34);
+      const mw = ctx.createLinearGradient(0, -H * 0.22, 0, H * 0.22);
+      mw.addColorStop(0, 'rgba(120, 160, 225, 0)');
+      mw.addColorStop(0.5, 'rgba(135, 175, 240, ' + (0.055 * alpha).toFixed(4) + ')');
+      mw.addColorStop(1, 'rgba(120, 160, 225, 0)');
+      ctx.fillStyle = mw;
+      ctx.fillRect(-W * 0.9, -H * 0.22, W * 1.8, H * 0.44);
+      ctx.restore();
+    }
+
+    for (let i = 0; i < STARS.length; i++) {
+      const s = STARS[i];
+      const parallax = s.layer === 0 ? 0.15 : (s.layer === 1 ? 0.35 : 0.65);
+      const sx = s.x * W;
+      let sy = ((s.y + driftY * parallax) % 1 + 1) % 1 * H;
+      const tw = 0.78 + 0.22 * Math.sin(t * s.speed + s.phase);
+      const a = alpha * s.baseAlpha * tw;
+      if (a <= 0.01) continue;
+
+      ctx.fillStyle = rgba(s.col, a);
+      ctx.beginPath();
+      ctx.arc(sx, sy, s.r, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Subtle cross-glint on brightest foreground stars
+      if (s.layer === 2 && s.r > 1.85 && a > 0.45) {
+        ctx.strokeStyle = rgba(s.col, a * 0.35);
+        ctx.lineWidth = 0.7;
+        const arm = s.r * 3.2;
+        ctx.beginPath();
+        ctx.moveTo(sx - arm, sy);
+        ctx.lineTo(sx + arm, sy);
+        ctx.moveTo(sx, sy - arm * 0.8);
+        ctx.lineTo(sx, sy + arm * 0.8);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawAnamorphicFlare(ctx, x, y, radius, intensity, tintRgb) {
+    if (intensity <= 0.01) return;
+    const tint = tintRgb || [185, 225, 255];
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Soft radial solar bloom
+    const core = ctx.createRadialGradient(x, y, 0, x, y, radius);
+    core.addColorStop(0, 'rgba(255, 253, 245, ' + (0.92 * intensity).toFixed(3) + ')');
+    core.addColorStop(0.18, 'rgba(255, 232, 185, ' + (0.48 * intensity).toFixed(3) + ')');
+    core.addColorStop(0.5, rgba(tint, 0.16 * intensity));
+    core.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Horizontal anamorphic streak
+    const streakW = radius * 5.2;
+    const streakH = Math.max(2, radius * 0.11);
+    const hg = ctx.createLinearGradient(x - streakW, y, x + streakW, y);
+    hg.addColorStop(0, 'rgba(0,0,0,0)');
+    hg.addColorStop(0.32, rgba(tint, 0.12 * intensity));
+    hg.addColorStop(0.5, 'rgba(255, 250, 238, ' + (0.52 * intensity).toFixed(3) + ')');
+    hg.addColorStop(0.68, rgba(tint, 0.12 * intensity));
+    hg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = hg;
+    ctx.fillRect(x - streakW, y - streakH * 0.5, streakW * 2, streakH);
+
+    // Thin razor core line
+    ctx.fillStyle = 'rgba(255, 255, 255, ' + (0.35 * intensity).toFixed(3) + ')';
+    ctx.fillRect(x - streakW * 0.55, y - 0.8, streakW * 1.1, 1.6);
+
+    ctx.restore();
+  }
+
+  function drawInsigniaPlate(ctx, cx, cy, w, h, isTR) {
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // Subtle metallic bevel frame
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+    ctx.fillRect(-w * 0.5 - 1, -h * 0.5 - 1, w + 2, h + 2);
+
+    if (isTR) {
+      // Crisp Turkish Flag (strictly gated on isTR)
+      ctx.fillStyle = '#E30A17';
+      ctx.fillRect(-w * 0.5, -h * 0.5, w, h);
+
+      // White crescent
+      const cresX = -w * 0.11;
+      const rOut = h * 0.30;
+      const rIn = h * 0.24;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(cresX, 0, rOut, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#E30A17';
+      ctx.beginPath();
+      ctx.arc(cresX + h * 0.075, 0, rIn, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 5-pointed star
+      const starX = cresX + h * 0.31;
+      const starR = h * 0.135;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const ang = -Math.PI / 2 + (i * Math.PI) / 5;
+        const rad = i % 2 === 0 ? starR : starR * 0.42;
+        const px = starX + Math.cos(ang) * rad;
+        const py = Math.sin(ang) * rad;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      // Clean silver/cyan aerospace orbital insignia (EN)
+      const bg = ctx.createLinearGradient(-w * 0.5, -h * 0.5, w * 0.5, h * 0.5);
+      bg.addColorStop(0, '#cbd5e1');
+      bg.addColorStop(0.5, '#f8fafc');
+      bg.addColorStop(1, '#94a3b8');
+      ctx.fillStyle = bg;
+      ctx.fillRect(-w * 0.5, -h * 0.5, w, h);
+
+      ctx.strokeStyle = '#0284c7';
+      ctx.lineWidth = Math.max(1, h * 0.08);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, w * 0.32, h * 0.22, -0.32, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.moveTo(0, -h * 0.28);
+      ctx.lineTo(w * 0.14, h * 0.22);
+      ctx.lineTo(0, h * 0.10);
+      ctx.lineTo(-w * 0.14, h * 0.22);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(w * 0.24, -h * 0.16, Math.max(1.2, h * 0.09), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Cylindrical specular sheen over plate
+    const sheen = ctx.createLinearGradient(-w * 0.5, 0, w * 0.5, 0);
+    sheen.addColorStop(0, 'rgba(0, 0, 0, 0.28)');
+    sheen.addColorStop(0.35, 'rgba(255, 255, 255, 0.16)');
+    sheen.addColorStop(0.7, 'rgba(255, 255, 255, 0.02)');
+    sheen.addColorStop(1, 'rgba(0, 0, 0, 0.35)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(-w * 0.5, -h * 0.5, w, h);
+
+    ctx.restore();
+  }
+
+  function drawMinimalTelemetry(ctx, x, y, lines, alignRight) {
+    ctx.save();
+    ctx.font = '600 12px "JetBrains Mono", "Cascadia Mono", Consolas, monospace';
+    ctx.textAlign = alignRight ? 'right' : 'left';
+    ctx.textBaseline = 'top';
+    for (let i = 0; i < lines.length; i++) {
+      const ly = y + i * 17;
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.55)';
+      ctx.fillText(lines[i], x + 1, ly + 1);
+      ctx.fillStyle = i === 0 ? 'rgba(226, 232, 240, 0.92)' : 'rgba(148, 163, 184, 0.86)';
+      ctx.fillText(lines[i], x, ly);
+    }
+    ctx.restore();
+  }
+
+  // ── PBR-Shaded ORBIT-SAT MK-IV (with live Hangar Upgrades) ─────────────────
+  function drawOrbitSatMkIV(ctx, cx, cy, scale, opts) {
+    const wingDeploy = clamp(opts.wingDeploy !== undefined ? opts.wingDeploy : 1, 0, 1);
+    const pitch = opts.pitch || 0;
+    const isTR = !!opts.isTR;
+    const cfg = opts.hangarCfg || {};
+    const hasSuperSolar = cfg.solar === 'dual_super';
+    const hasThermalOptics = cfg.optics === 'thermal_ndvi';
+    const hasExtendedTanks = cfg.propellant === 'extended';
+    const glintPhase = opts.glintPhase || 0;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(pitch);
+    ctx.scale(scale, scale);
+
+    // 1. Solar Wings (Left & Right) unfolding smoothly
+    const wingSpan = (hasSuperSolar ? 162 : 118) * wingDeploy;
+    const wingH = hasSuperSolar ? 40 : 34;
+
+    if (wingDeploy > 0.03) {
+      for (let side = -1; side <= 1; side += 2) {
+        ctx.save();
+        // Titanium deployment yoke boom
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(side * 24, 0);
+        ctx.lineTo(side * (24 + 14 * wingDeploy), 0);
+        ctx.stroke();
+
+        const x0 = side * (36 * wingDeploy + 2);
+        const w = wingSpan;
+        const rx = side === 1 ? x0 : x0 - w;
+        const ry = -wingH * 0.5;
+
+        // Sapphire monocrystalline PV gradient
+        const pvGrad = ctx.createLinearGradient(rx, ry, rx + w, ry + wingH);
+        pvGrad.addColorStop(0, '#0f2957');
+        pvGrad.addColorStop(0.42, '#1d4ed8');
+        pvGrad.addColorStop(0.52, '#3b82f6');
+        pvGrad.addColorStop(0.75, '#1e3a8a');
+        pvGrad.addColorStop(1, '#0c1c3d');
+        ctx.fillStyle = pvGrad;
+        ctx.fillRect(rx, ry, w, wingH);
+
+        // Specular sunlight sweep across PV cells
+        const sweepX = rx + w * (0.25 + 0.5 * (0.5 + 0.5 * Math.sin(glintPhase)));
+        const spec = ctx.createLinearGradient(sweepX - 28, ry, sweepX + 28, ry + wingH);
+        spec.addColorStop(0, 'rgba(147, 197, 253, 0)');
+        spec.addColorStop(0.5, 'rgba(224, 242, 254, 0.36)');
+        spec.addColorStop(1, 'rgba(147, 197, 253, 0)');
+        ctx.fillStyle = spec;
+        ctx.fillRect(rx, ry, w, wingH);
+
+        // Silver PV cell grid lines
+        ctx.strokeStyle = 'rgba(191, 219, 254, 0.35)';
+        ctx.lineWidth = 0.8;
+        const cols = hasSuperSolar ? 8 : 6;
+        for (let c = 1; c < cols; c++) {
+          const gx = rx + (w / cols) * c;
+          ctx.beginPath();
+          ctx.moveTo(gx, ry);
+          ctx.lineTo(gx, ry + wingH);
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.moveTo(rx, 0);
+        ctx.lineTo(rx + w, 0);
+        ctx.stroke();
+
+        // Anodized titanium perimeter frame
+        ctx.strokeStyle = hasSuperSolar ? '#38bdf8' : '#cbd5e1';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(rx, ry, w, wingH);
+
+        // Dual Super Solar outer titanium truss & cyan edge rail
+        if (hasSuperSolar && wingDeploy > 0.45) {
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(rx, ry - 3);
+          ctx.lineTo(rx + w, ry - 3);
+          ctx.moveTo(rx, ry + wingH + 3);
+          ctx.lineTo(rx + w, ry + wingH + 3);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+
+    // 2. Extended Δv Propellant Saddle Tanks (if upgraded)
+    if (hasExtendedTanks) {
+      for (let side = -1; side <= 1; side += 2) {
+        const tx = side * 31;
+        const tankG = ctx.createLinearGradient(tx - 7, -18, tx + 7, 18);
+        tankG.addColorStop(0, '#f5e6c8');
+        tankG.addColorStop(0.45, '#d6c3a5');
+        tankG.addColorStop(1, '#645948');
+        ctx.fillStyle = tankG;
+        ctx.beginPath();
+        ctx.roundRect(tx - 6.5, -18, 13, 36, 6);
+        ctx.fill();
+
+        // Gold retention straps
+        ctx.fillStyle = '#eab308';
+        ctx.fillRect(tx - 7, -8, 14, 2.6);
+        ctx.fillRect(tx - 7, 6, 14, 2.6);
+
+        // Amber propellant gauge strip
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(tx - 1.2, -5, 2.4, 10);
+      }
+    }
+
+    // 3. Main Gold MLI Foil Bus (Octagonal PBR-shaded body)
+    ctx.beginPath();
+    ctx.moveTo(-18, -28);
+    ctx.lineTo(18, -28);
+    ctx.lineTo(25, -19);
+    ctx.lineTo(25, 20);
+    ctx.lineTo(17, 29);
+    ctx.lineTo(-17, 29);
+    ctx.lineTo(-25, 20);
+    ctx.lineTo(-25, -19);
+    ctx.closePath();
+
+    const mliGrad = ctx.createLinearGradient(-26, -28, 26, 28);
+    mliGrad.addColorStop(0, '#fef08a');    // Solar key highlight
+    mliGrad.addColorStop(0.28, '#eab308'); // Rich gold MLI
+    mliGrad.addColorStop(0.62, '#a16207'); // Mid-tone foil
+    mliGrad.addColorStop(0.88, '#451a03'); // Shadow side
+    mliGrad.addColorStop(1, '#1e3a5f');    // Earth-albedo cobalt bounce fill
+    ctx.fillStyle = mliGrad;
+    ctx.fill();
+
+    // Crinkled MLI facet lines
+    ctx.strokeStyle = 'rgba(254, 249, 195, 0.32)';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(-25, -8);
+    ctx.lineTo(25, -8);
+    ctx.moveTo(-25, 9);
+    ctx.lineTo(25, 9);
+    ctx.moveTo(-10, -28);
+    ctx.lineTo(-10, 29);
+    ctx.moveTo(10, -28);
+    ctx.lineTo(10, 29);
+    ctx.stroke();
+
+    // Specular rim outline
+    ctx.strokeStyle = 'rgba(254, 240, 138, 0.65)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // 4. Language-gated Hull Plate (TR flag or EN aerospace insignia)
+    drawInsigniaPlate(ctx, 0, -17, 18, 11, isTR);
+
+    // 5. Top High-Gain Telemetry Dish
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -28);
+    ctx.lineTo(0, -37);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, -40, 11, 0.15 * Math.PI, 0.85 * Math.PI, true);
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(0, -43, 2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 6. Nadir Optical Payload / Thermal-NDVI Cryogenic Lens Turret
+    const lensR = hasThermalOptics ? 13.5 : 9.5;
+    const lensY = hasThermalOptics ? 34 : 31;
+
+    // Dark anodized baffle housing
+    const bafGrad = ctx.createLinearGradient(-lensR, lensY - 8, lensR, lensY + 8);
+    bafGrad.addColorStop(0, '#475569');
+    bafGrad.addColorStop(0.5, '#1e293b');
+    bafGrad.addColorStop(1, '#0f172a');
+    ctx.fillStyle = bafGrad;
+    ctx.beginPath();
+    ctx.roundRect(-lensR, 25, lensR * 2, lensY - 19, 3);
+    ctx.fill();
+
+    // Emerald spectral collar for Thermal+NDVI upgrade
+    if (hasThermalOptics) {
+      ctx.fillStyle = '#10b981';
+      ctx.fillRect(-lensR - 1, 29, lensR * 2 + 2, 2.8);
+    }
+
+    // Multi-coated sapphire objective glass
+    const glassGrad = ctx.createRadialGradient(-2, lensY + 1, 1, 0, lensY + 2, lensR * 0.85);
+    glassGrad.addColorStop(0, '#67e8f9');
+    glassGrad.addColorStop(0.45, '#0284c7');
+    glassGrad.addColorStop(1, '#082f49');
+    ctx.fillStyle = glassGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, lensY + 3, lensR * 0.78, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  // ==========================================================================
+  // SCENE 1: LAUNCH (6.5s) — Hangar Exit, Rocket Ignition & Fairing Separation
+  // ==========================================================================
+  function renderLaunch(ctx, W, H, t, normT, state) {
+    const isTR = resolveIsTR(state);
+    const hangarCfg = resolveHangarCfg(state);
+
+    // Phase curves
+    const climbT = easeInCubic(clamp(normT / 0.65, 0, 1));
+    const spaceT = smoothstep(0.18, 0.72, normT);
+    const fairingT = smoothstep(0.56, 0.82, normT);
+    const wingDeploy = smoothstep(0.64, 0.94, normT);
+    const flameAlpha = 1 - smoothstep(0.50, 0.60, normT);
+
+    // Low-angle ignition camera micro-shake (strongest at liftoff, decays into thin air)
+    const shakeAmp = (1 - smoothstep(0.06, 0.44, normT)) * 4.2;
+    const shakeX = Math.sin(t * 53.7) * shakeAmp + Math.cos(t * 31.1) * shakeAmp * 0.5;
+    const shakeY = Math.cos(t * 47.3) * shakeAmp * 0.85;
+
+    ctx.save();
+    ctx.translate(shakeX, shakeY);
+
+    // 1. Twilight-to-Deep-Space Sky Gradient
+    const skyTop = mixColor([18, 34, 68], [2, 6, 18], spaceT);
+    const skyMid = mixColor([56, 82, 128], [6, 14, 34], spaceT);
+    const skyLow = mixColor([217, 119, 64], [12, 32, 68], spaceT);
+    const skyHor = mixColor([251, 186, 108], [18, 52, 98], spaceT);
+
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, H);
+    skyGrad.addColorStop(0, skyTop);
+    skyGrad.addColorStop(0.45, skyMid);
+    skyGrad.addColorStop(0.78, skyLow);
+    skyGrad.addColorStop(1, skyHor);
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(-12, -12, W + 24, H + 24);
+
+    // 2. Multi-Depth Starfield emerging as altitude climbs
+    const starAlpha = smoothstep(0.22, 0.68, normT);
+    drawMultiDepthStarfield(ctx, W, H, starAlpha, climbT * 0.25, t);
+
+    // 3. Curved Earth Atmospheric Limb Glow retreating downward in upper atmosphere
+    if (spaceT > 0.25) {
+      const limbAlpha = smoothstep(0.25, 0.72, spaceT) * 0.75;
+      const limbY = H * (0.98 + (1 - spaceT) * 0.15);
+      const limbR = W * 1.35;
+      const limbGrad = ctx.createRadialGradient(W * 0.5, limbY + limbR * 0.86, limbR * 0.78, W * 0.5, limbY + limbR * 0.86, limbR);
+      limbGrad.addColorStop(0, 'rgba(14, 116, 144, 0)');
+      limbGrad.addColorStop(0.78, 'rgba(56, 189, 248, ' + (0.28 * limbAlpha).toFixed(3) + ')');
+      limbGrad.addColorStop(0.92, 'rgba(125, 211, 252, ' + (0.42 * limbAlpha).toFixed(3) + ')');
+      limbGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = limbGrad;
+      ctx.fillRect(0, H * 0.52, W, H * 0.52);
+    }
+
+    // 4. Warm Sunset Launch-Pad Haze & Retreating Umbilical Tower (normT: 0..0.44)
+    const padDrop = easeInCubic(clamp(normT / 0.44, 0, 1)) * H * 1.15;
+    if (padDrop < H * 1.05) {
+      ctx.save();
+      ctx.translate(0, padDrop);
+
+      // Distant warm horizon haze & mountain silhouette
+      const haze = ctx.createLinearGradient(0, H * 0.65, 0, H);
+      haze.addColorStop(0, 'rgba(251, 146, 60, 0)');
+      haze.addColorStop(0.6, 'rgba(251, 146, 60, 0.26)');
+      haze.addColorStop(1, 'rgba(30, 27, 38, 0.92)');
+      ctx.fillStyle = haze;
+      ctx.fillRect(0, H * 0.65, W, H * 0.4);
+
+      // Launch pad concrete apron
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(0, H * 0.87, W, H * 0.2);
+
+      // Dark steel lattice umbilical tower silhouette (left of rocket)
+      const tx = W * 0.36;
+      const tw = Math.max(24, W * 0.032);
+      const tTop = H * 0.24;
+      const tBot = H * 0.88;
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(tx, tTop, tw, tBot - tTop);
+
+      // Cross-bracing lattice
+      ctx.lineWidth = 1.6;
+      const bays = 10;
+      const bayH = (tBot - tTop) / bays;
+      for (let b = 0; b < bays; b++) {
+        const y0 = tTop + b * bayH;
+        const y1 = y0 + bayH;
+        ctx.beginPath();
+        ctx.moveTo(tx, y0);
+        ctx.lineTo(tx + tw, y1);
+        ctx.moveTo(tx + tw, y0);
+        ctx.lineTo(tx, y1);
+        ctx.stroke();
+      }
+
+      // Retracting umbilical swing arms
+      const armRetract = smoothstep(0.02, 0.22, normT);
+      for (let a = 0; a < 2; a++) {
+        const ay = tTop + bayH * (2.5 + a * 2.8);
+        const armLen = lerp(W * 0.12, W * 0.04, armRetract);
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(tx + tw, ay);
+        ctx.lineTo(tx + tw + armLen, ay - armRetract * 14);
+        ctx.stroke();
+      }
+
+      // Warm pad floodlight spill
+      const flood = ctx.createRadialGradient(W * 0.5, H * 0.86, 10, W * 0.5, H * 0.86, W * 0.36);
+      flood.addColorStop(0, 'rgba(255, 220, 150, 0.38)');
+      flood.addColorStop(0.5, 'rgba(249, 115, 22, 0.14)');
+      flood.addColorStop(1, 'rgba(249, 115, 22, 0)');
+      ctx.fillStyle = flood;
+      ctx.fillRect(W * 0.1, H * 0.55, W * 0.8, H * 0.4);
+
+      ctx.restore();
+    }
+
+    // 5. Rocket & Satellite Center Coordinates
+    const rocketCX = W * 0.5;
+    const rocketBaseY = lerp(H * 0.62, H * 0.48, easeOutCubic(clamp(normT / 0.55, 0, 1)));
+    const boosterDrop = smoothstep(0.58, 0.92, normT) * H * 0.68;
+    const rocketScale = Math.min(W, H) / 720;
+
+    // 6. Layered Billowing Volumetric Exhaust Plume (normT: 0..0.60)
+    if (flameAlpha > 0.01) {
+      const nozzleY = rocketBaseY + 112 * rocketScale + boosterDrop;
+      ctx.save();
+      ctx.globalAlpha = flameAlpha;
+
+      // Drifting volumetric smoke puffs (warm underlit)
+      for (let i = 0; i < SMOKE_PUFFS.length; i++) {
+        const p = SMOKE_PUFFS[i];
+        const life = (t * p.speed + p.phase) % 1;
+        const px = rocketCX + p.side * (12 + life * 175 * p.spread) * rocketScale;
+        const py = nozzleY + (28 + life * 240) * rocketScale;
+        const pr = (22 + life * 72 * p.size) * rocketScale;
+        const pa = (1 - life) * smoothstep(0, 0.12, life) * 0.42;
+
+        const sg = ctx.createRadialGradient(px, py - pr * 0.2, pr * 0.1, px, py, pr);
+        sg.addColorStop(0, p.warmth > 0.45 ? 'rgba(255, 195, 110, ' + (pa * 1.15).toFixed(3) + ')' : 'rgba(226, 232, 240, ' + pa.toFixed(3) + ')');
+        sg.addColorStop(0.55, 'rgba(180, 140, 120, ' + (pa * 0.6).toFixed(3) + ')');
+        sg.addColorStop(1, 'rgba(71, 85, 105, 0)');
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.arc(px, py, pr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Outer warm orange glow
+      ctx.globalCompositeOperation = 'lighter';
+      const flicker = 0.92 + 0.08 * Math.sin(t * 42);
+      const outerPlume = ctx.createRadialGradient(rocketCX, nozzleY + 36 * rocketScale, 4, rocketCX, nozzleY + 70 * rocketScale, 150 * rocketScale * flicker);
+      outerPlume.addColorStop(0, 'rgba(255, 250, 220, 0.95)');
+      outerPlume.addColorStop(0.25, 'rgba(251, 146, 60, 0.65)');
+      outerPlume.addColorStop(0.6, 'rgba(234, 88, 12, 0.22)');
+      outerPlume.addColorStop(1, 'rgba(234, 88, 12, 0)');
+      ctx.fillStyle = outerPlume;
+      ctx.beginPath();
+      ctx.ellipse(rocketCX, nozzleY + 75 * rocketScale, 68 * rocketScale * flicker, 155 * rocketScale * flicker, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Incandescent amber core jet
+      const coreH = (125 + Math.sin(t * 58) * 14) * rocketScale;
+      const coreGrad = ctx.createLinearGradient(rocketCX, nozzleY, rocketCX, nozzleY + coreH);
+      coreGrad.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
+      coreGrad.addColorStop(0.35, 'rgba(254, 240, 138, 0.88)');
+      coreGrad.addColorStop(0.75, 'rgba(249, 115, 22, 0.45)');
+      coreGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+      ctx.fillStyle = coreGrad;
+      ctx.beginPath();
+      ctx.moveTo(rocketCX - 18 * rocketScale, nozzleY);
+      ctx.quadraticCurveTo(rocketCX - 26 * rocketScale, nozzleY + coreH * 0.45, rocketCX, nozzleY + coreH);
+      ctx.quadraticCurveTo(rocketCX + 26 * rocketScale, nozzleY + coreH * 0.45, rocketCX + 18 * rocketScale, nozzleY);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    // 7. Cylindrical Metallic Launch Vehicle (retreats downward after fairing sep)
+    if (boosterDrop < H * 0.65) {
+      ctx.save();
+      ctx.translate(rocketCX, rocketBaseY + boosterDrop);
+      ctx.scale(rocketScale, rocketScale);
+
+      // Engine bell nozzles
+      ctx.fillStyle = '#334155';
+      for (let n = -1; n <= 1; n++) {
+        ctx.beginPath();
+        ctx.moveTo(n * 11 - 5, 96);
+        ctx.lineTo(n * 11 + 5, 96);
+        ctx.lineTo(n * 11 + 8, 113);
+        ctx.lineTo(n * 11 - 8, 113);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Main cylindrical stage body with specular rim shading
+      const bodyW = 46;
+      const bodyTop = -24;
+      const bodyBot = 98;
+      const cylGrad = ctx.createLinearGradient(-bodyW * 0.5, 0, bodyW * 0.5, 0);
+      cylGrad.addColorStop(0, '#475569');
+      cylGrad.addColorStop(0.22, '#f8fafc'); // Crisp specular highlight
+      cylGrad.addColorStop(0.42, '#e2e8f0');
+      cylGrad.addColorStop(0.75, '#64748b');
+      cylGrad.addColorStop(0.92, '#1e293b');
+      cylGrad.addColorStop(1, '#38bdf8');    // Subtle atmospheric rim bounce
+      ctx.fillStyle = cylGrad;
+      ctx.fillRect(-bodyW * 0.5, bodyTop, bodyW, bodyBot - bodyTop);
+
+      // Dark carbon interstage band
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(-bodyW * 0.5, -24, bodyW, 18);
+
+      // Subtle panel seams & LOX frost bands
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.25)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(-bodyW * 0.5, 22);
+      ctx.lineTo(bodyW * 0.5, 22);
+      ctx.moveTo(-bodyW * 0.5, 64);
+      ctx.lineTo(bodyW * 0.5, 64);
+      ctx.stroke();
+
+      // Language-gated Turkish flag or neutral silver/cyan aerospace insignia
+      drawInsigniaPlate(ctx, 0, 42, 26, 16, isTR);
+
+      // Lower aerodynamic fins
+      ctx.fillStyle = '#334155';
+      ctx.beginPath();
+      ctx.moveTo(-bodyW * 0.5, 72);
+      ctx.lineTo(-bodyW * 0.5 - 16, 102);
+      ctx.lineTo(-bodyW * 0.5, 98);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(bodyW * 0.5, 72);
+      ctx.lineTo(bodyW * 0.5 + 16, 102);
+      ctx.lineTo(bodyW * 0.5, 98);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    // 8. ORBIT-SAT MK-IV Reveal (emerges from fairing at normT >= 0.54)
+    if (normT >= 0.52) {
+      const satAlpha = smoothstep(0.52, 0.62, normT);
+      const satY = lerp(rocketBaseY - 48 * rocketScale, H * 0.47, smoothstep(0.56, 0.88, normT));
+      const satScale = lerp(0.88, 1.38, smoothstep(0.56, 0.92, normT)) * rocketScale;
+      const satPitch = Math.sin(t * 0.9) * 0.04;
+
+      ctx.save();
+      ctx.globalAlpha = satAlpha;
+      drawOrbitSatMkIV(ctx, rocketCX, satY, satScale, {
+        wingDeploy: wingDeploy,
+        pitch: satPitch,
+        isTR: isTR,
+        hangarCfg: hangarCfg,
+        glintPhase: t * 1.4
+      });
+      ctx.restore();
+    }
+
+    // 9. Fairing Shell Separation (peeling outward in 3D perspective at normT 0.56..0.82)
+    if (normT < 0.88) {
+      const sep = easeOutCubic(fairingT);
+      const shellAlpha = 1 - smoothstep(0.76, 0.88, normT);
+      const fBaseY = rocketBaseY - 24 * rocketScale;
+
+      ctx.save();
+      ctx.globalAlpha = shellAlpha;
+      for (let side = -1; side <= 1; side += 2) {
+        ctx.save();
+        const dx = side * sep * 210 * rocketScale;
+        const dy = sep * 48 * rocketScale;
+        const rot = side * sep * 0.85;
+        ctx.translate(rocketCX + dx, fBaseY + dy);
+        ctx.rotate(rot);
+        ctx.scale(rocketScale, rocketScale);
+
+        // Curved fairing half-shell
+        const fGrad = ctx.createLinearGradient(side === -1 ? -28 : 0, 0, side === -1 ? 0 : 28, 0);
+        if (side === -1) {
+          fGrad.addColorStop(0, '#64748b');
+          fGrad.addColorStop(0.55, '#f8fafc');
+          fGrad.addColorStop(1, '#cbd5e1');
+        } else {
+          fGrad.addColorStop(0, '#e2e8f0');
+          fGrad.addColorStop(0.5, '#94a3b8');
+          fGrad.addColorStop(1, '#334155');
+        }
+        ctx.fillStyle = fGrad;
+        ctx.beginPath();
+        ctx.moveTo(0, -108);
+        ctx.quadraticCurveTo(side * 28, -76, side * 26, -24);
+        ctx.lineTo(side * 24, 0);
+        ctx.lineTo(0, 0);
+        ctx.closePath();
+        ctx.fill();
+
+        // Specular separation rim edge
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    // 10. Subtle Horizontal Anamorphic Sun Flare in Orbit (normT 0.60..1.0)
+    const flareInt = smoothstep(0.60, 0.86, normT) * 0.88;
+    if (flareInt > 0.01) {
+      drawAnamorphicFlare(ctx, W * 0.78, H * 0.26, Math.min(W, H) * 0.16, flareInt, [165, 216, 255]);
+    }
+
+    ctx.restore();
+
+    // 11. Minimal Diegetic T+ / ALT Mono Readout (unshaken, crisp)
+    const tPlus = (normT * 186).toFixed(1);
+    const altKm = (Math.pow(normT, 1.85) * 412).toFixed(1);
+    const velKms = (0.12 + Math.pow(normT, 1.35) * 7.54).toFixed(2);
+    const phaseLabel = normT < 0.56
+      ? (isTR ? 'YÜKSELİŞ // ANA MOTOR' : 'ASCENT // MECO APPROACH')
+      : (isTR ? 'YÖRÜNGE // PANEL AÇILIMI' : 'ORBIT // SOLAR DEPLOY');
+
+    drawMinimalTelemetry(ctx, W - 26, Math.round(H * 0.145), [
+      'T+ 00:' + (tPlus.length < 4 ? '0' : '') + tPlus + '  //  ALT ' + altKm + ' km',
+      'VEL ' + velKms + ' km/s  //  ' + phaseLabel
+    ], true);
+  }
+
+  // ==========================================================================
+  // SCENE 2: CAMERA_DIVE (6.5s) — Orbital Nadir Lock -> Cloud Dive -> Valley
+  // ==========================================================================
+  function drawAnatolianValley(ctx, W, H, t, normT, isTR) {
+    // Sunlit clear Anatolian sky
+    const sky = ctx.createLinearGradient(0, 0, 0, H * 0.44);
+    sky.addColorStop(0, '#1d4ed8');
+    sky.addColorStop(0.55, '#60a5fa');
+    sky.addColorStop(1, '#dbeafe');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H * 0.46);
+
+    // Distant atmospheric haze glow
+    const sunGlow = ctx.createRadialGradient(W * 0.82, H * 0.18, 8, W * 0.82, H * 0.18, W * 0.42);
+    sunGlow.addColorStop(0, 'rgba(255, 251, 235, 0.85)');
+    sunGlow.addColorStop(0.4, 'rgba(254, 243, 199, 0.28)');
+    sunGlow.addColorStop(1, 'rgba(254, 243, 199, 0)');
+    ctx.fillStyle = sunGlow;
+    ctx.fillRect(0, 0, W, H * 0.5);
+
+    // Smooth layered Anatolian mountain ridges (NO blocky voxels)
+    const ridges = [
+      { y: 0.36, amp: 0.055, freq: 3.2, phase: 0.4, cTop: '#64748b', cBot: '#94a3b8' },
+      { y: 0.42, amp: 0.048, freq: 4.1, phase: 1.9, cTop: '#576b5a', cBot: '#7c8b6f' },
+      { y: 0.49, amp: 0.036, freq: 5.0, phase: 3.1, cTop: '#6b7a45', cBot: '#8b8f56' }
+    ];
+
+    for (let r = 0; r < ridges.length; r++) {
+      const rg = ridges[r];
+      const grad = ctx.createLinearGradient(0, H * (rg.y - rg.amp), 0, H * (rg.y + 0.18));
+      grad.addColorStop(0, rg.cTop);
+      grad.addColorStop(1, rg.cBot);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(0, H);
+      for (let i = 0; i <= 48; i++) {
+        const u = i / 48;
+        const x = u * W;
+        const h1 = Math.sin(u * Math.PI * rg.freq + rg.phase) * rg.amp;
+        const h2 = Math.cos(u * Math.PI * (rg.freq * 2.1) - rg.phase) * rg.amp * 0.32;
+        const y = H * (rg.y - h1 - h2);
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(W, H);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Lush sunlit Anatolian valley floor
+    const floorGrad = ctx.createLinearGradient(0, H * 0.48, 0, H);
+    floorGrad.addColorStop(0, '#849650');
+    floorGrad.addColorStop(0.35, '#6d8a42');
+    floorGrad.addColorStop(0.7, '#4d7c3f');
+    floorGrad.addColorStop(1, '#365314');
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, H * 0.50, W, H * 0.52);
+
+    // Smooth agricultural farmland parcels (Zone B & C)
+    const parcels = [
+      { x: 0.14, y: 0.60, w: 0.16, h: 0.10, col: 'rgba(163, 184, 82, 0.55)' },
+      { x: 0.32, y: 0.58, w: 0.18, h: 0.11, col: 'rgba(132, 169, 68, 0.58)' },
+      { x: 0.54, y: 0.62, w: 0.19, h: 0.12, col: 'rgba(101, 163, 78, 0.62)' },
+      { x: 0.22, y: 0.72, w: 0.21, h: 0.13, col: 'rgba(180, 165, 86, 0.52)' },
+      { x: 0.66, y: 0.74, w: 0.24, h: 0.15, col: 'rgba(74, 148, 72, 0.64)' }
+    ];
+    for (let i = 0; i < parcels.length; i++) {
+      const p = parcels[i];
+      ctx.fillStyle = p.col;
+      ctx.beginPath();
+      ctx.roundRect(p.x * W, p.y * H, p.w * W, p.h * H, 8);
+      ctx.fill();
+    }
+
+    // Dam Reservoir (Zone A — upper left valley)
+    const resGrad = ctx.createLinearGradient(W * 0.08, H * 0.50, W * 0.26, H * 0.62);
+    resGrad.addColorStop(0, '#0284c7');
+    resGrad.addColorStop(0.55, '#0ea5e9');
+    resGrad.addColorStop(1, '#0369a1');
+    ctx.fillStyle = resGrad;
+    ctx.beginPath();
+    ctx.ellipse(W * 0.17, H * 0.56, W * 0.095, H * 0.045, 0.12, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Concrete Dam Wall
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = Math.max(4, H * 0.009);
+    ctx.beginPath();
+    ctx.moveTo(W * 0.24, H * 0.53);
+    ctx.lineTo(W * 0.27, H * 0.595);
+    ctx.stroke();
+
+    // Meandering Shimmering River -> Lush Delta
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#0ea5e9';
+    ctx.lineWidth = Math.max(9, W * 0.014);
+    ctx.beginPath();
+    ctx.moveTo(W * 0.255, H * 0.565);
+    ctx.bezierCurveTo(W * 0.40, H * 0.64, W * 0.44, H * 0.74, W * 0.58, H * 0.78);
+    ctx.bezierCurveTo(W * 0.70, H * 0.81, W * 0.79, H * 0.89, W * 0.92, H * 0.98);
+    ctx.stroke();
+
+    // Solar specular river shimmer
+    ctx.strokeStyle = 'rgba(224, 242, 254, ' + (0.48 + 0.18 * Math.sin(t * 4.5)).toFixed(3) + ')';
+    ctx.lineWidth = Math.max(3, W * 0.0045);
+    ctx.stroke();
+
+    // River Delta branches (Zone C)
+    ctx.strokeStyle = 'rgba(14, 165, 233, 0.72)';
+    ctx.lineWidth = Math.max(4, W * 0.006);
+    ctx.beginPath();
+    ctx.moveTo(W * 0.74, H * 0.84);
+    ctx.quadraticCurveTo(W * 0.84, H * 0.82, W * 0.96, H * 0.87);
+    ctx.moveTo(W * 0.78, H * 0.87);
+    ctx.quadraticCurveTo(W * 0.83, H * 0.94, W * 0.86, H * 1.0);
+    ctx.stroke();
+    ctx.restore();
+
+    // ── Sentinel-2 NDVI/NDWI False-Color Spectral Scanline (normT: 0.73..1.0) ─
+    const scanProg = smoothstep(0.73, 0.98, normT);
+    if (scanProg > 0.005) {
+      const scanX = lerp(W * 0.04, W * 0.96, scanProg);
+      const trailW = W * 0.28;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(Math.max(0, scanX - trailW), H * 0.44, Math.min(scanX, trailW), H * 0.56);
+      ctx.clip();
+
+      // False-color NDVI vegetation vigor wash (emerald/lime)
+      const ndviGrad = ctx.createLinearGradient(scanX - trailW, 0, scanX, 0);
+      ndviGrad.addColorStop(0, 'rgba(16, 185, 129, 0)');
+      ndviGrad.addColorStop(0.7, 'rgba(16, 185, 129, 0.28)');
+      ndviGrad.addColorStop(1, 'rgba(52, 211, 153, 0.44)');
+      ctx.fillStyle = ndviGrad;
+      ctx.fillRect(scanX - trailW, H * 0.46, trailW, H * 0.54);
+
+      // Highlighted NDWI water index over reservoir & river
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+      ctx.lineWidth = Math.max(11, W * 0.016);
+      ctx.beginPath();
+      ctx.moveTo(W * 0.255, H * 0.565);
+      ctx.bezierCurveTo(W * 0.40, H * 0.64, W * 0.44, H * 0.74, W * 0.58, H * 0.78);
+      ctx.bezierCurveTo(W * 0.70, H * 0.81, W * 0.79, H * 0.89, W * 0.92, H * 0.98);
+      ctx.stroke();
+
+      // Subtle tactical spectral grid inside scanned band
+      ctx.strokeStyle = 'rgba(167, 243, 208, 0.18)';
+      ctx.lineWidth = 1;
+      for (let gx = Math.floor((scanX - trailW) / 48) * 48; gx < scanX; gx += 48) {
+        ctx.beginPath();
+        ctx.moveTo(gx, H * 0.46);
+        ctx.lineTo(gx, H);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Leading glowing Sentinel-2 scanline beam
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const beam = ctx.createLinearGradient(scanX - 18, 0, scanX + 8, 0);
+      beam.addColorStop(0, 'rgba(52, 211, 153, 0)');
+      beam.addColorStop(0.75, 'rgba(110, 231, 183, 0.85)');
+      beam.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = beam;
+      ctx.fillRect(scanX - 18, H * 0.42, 26, H * 0.58);
+
+      ctx.strokeStyle = 'rgba(236, 253, 245, 0.95)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(scanX, H * 0.42);
+      ctx.lineTo(scanX, H);
+      ctx.stroke();
+      ctx.restore();
+
+      // Clean tactical Zone A / B / C markers as scanline passes each zone
+      const zones = [
+        { x: 0.20, y: 0.56, id: isTR ? 'BÖLGE A // BARAJ' : 'ZONE A // DAM' },
+        { x: 0.48, y: 0.69, id: isTR ? 'BÖLGE B // TARIM' : 'ZONE B // FARMLAND' },
+        { x: 0.78, y: 0.84, id: isTR ? 'BÖLGE C // DELTA' : 'ZONE C // DELTA' }
+      ];
+      ctx.save();
+      ctx.font = '600 11px "JetBrains Mono", Consolas, monospace';
+      for (let z = 0; z < zones.length; z++) {
+        const zn = zones[z];
+        const zx = zn.x * W;
+        const zy = zn.y * H;
+        const za = smoothstep(zx - 30, zx + 35, scanX);
+        if (za <= 0.02) continue;
+
+        ctx.globalAlpha = za * 0.92;
+        ctx.strokeStyle = '#6ee7b7';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(zx, zy, 9, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#a7f3d0';
+        ctx.beginPath();
+        ctx.arc(zx, zy, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.65)';
+        ctx.fillText(zn.id, zx + 15, zy + 4);
+        ctx.fillStyle = '#ecfdf5';
+        ctx.fillText(zn.id, zx + 14, zy + 3);
+      }
+      ctx.restore();
+    }
+  }
+
+  function renderCameraDive(ctx, W, H, t, normT, state) {
+    const isTR = resolveIsTR(state);
+    const hangarCfg = resolveHangarCfg(state);
+
+    const diveT = smoothstep(0.42, 0.76, normT);
+    const valleyReveal = smoothstep(0.68, 0.86, normT);
+
+    // 1. Background: Deep Space (Phase 1) -> Sunlit Anatolian Valley (Phase 3)
+    if (valleyReveal < 0.995) {
+      const spaceGrad = ctx.createLinearGradient(0, 0, 0, H);
+      spaceGrad.addColorStop(0, '#020617');
+      spaceGrad.addColorStop(0.6, '#050c20');
+      spaceGrad.addColorStop(1, '#0b1d3a');
+      ctx.fillStyle = spaceGrad;
+      ctx.fillRect(0, 0, W, H);
+
+      drawMultiDepthStarfield(ctx, W, H, (1 - diveT) * 0.95, normT * 0.08, t);
+
+      // Curved Photorealistic Earth Horizon (scales up as we dive)
+      const earthZoom = 1 + easeInCubic(clamp((normT - 0.36) / 0.38, 0, 1)) * 2.4;
+      const earthR = Math.max(W, H) * 1.12 * earthZoom;
+      const earthCX = W * 0.5;
+      const earthCY = H * 0.54 + earthR;
+
+      // Rayleigh Blue Atmospheric Limb Scatter Halo
+      const atmoGrad = ctx.createRadialGradient(earthCX, earthCY, earthR * 0.97, earthCX, earthCY, earthR * 1.075);
+      atmoGrad.addColorStop(0, 'rgba(56, 189, 248, 0.85)');
+      atmoGrad.addColorStop(0.28, 'rgba(14, 165, 233, 0.45)');
+      atmoGrad.addColorStop(0.65, 'rgba(29, 78, 216, 0.14)');
+      atmoGrad.addColorStop(1, 'rgba(29, 78, 216, 0)');
+      ctx.fillStyle = atmoGrad;
+      ctx.beginPath();
+      ctx.arc(earthCX, earthCY, earthR * 1.075, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.fill();
+
+      // Earth Sphere Clipped Surface
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(earthCX, earthCY, earthR, 0, Math.PI * 2);
+      ctx.clip();
+
+      // Deep Sapphire Ocean Base
+      const oceanGrad = ctx.createRadialGradient(W * 0.65, H * 0.62, earthR * 0.05, earthCX, earthCY, earthR);
+      oceanGrad.addColorStop(0, '#0369a1');
+      oceanGrad.addColorStop(0.45, '#0c4a6e');
+      oceanGrad.addColorStop(1, '#082f49');
+      ctx.fillStyle = oceanGrad;
+      ctx.fillRect(0, H * 0.40, W, H * 0.65);
+
+      // Specular Solar Ocean Glint
+      const glint = ctx.createRadialGradient(W * 0.68, H * 0.66, 4, W * 0.68, H * 0.66, W * 0.28);
+      glint.addColorStop(0, 'rgba(255, 250, 235, 0.55)');
+      glint.addColorStop(0.35, 'rgba(125, 211, 252, 0.22)');
+      glint.addColorStop(1, 'rgba(125, 211, 252, 0)');
+      ctx.fillStyle = glint;
+      ctx.fillRect(0, H * 0.42, W, H * 0.6);
+
+      // Anatolian / Mediterranean Landmass Contour rotating slowly beneath
+      const driftX = -normT * W * 0.14;
+      ctx.fillStyle = 'rgba(146, 134, 92, 0.72)';
+      ctx.beginPath();
+      ctx.ellipse(W * 0.48 + driftX, H * 0.72, W * 0.24 * earthZoom, H * 0.13 * earthZoom, -0.08, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(101, 138, 72, 0.55)';
+      ctx.beginPath();
+      ctx.ellipse(W * 0.44 + driftX, H * 0.68, W * 0.15 * earthZoom, H * 0.08 * earthZoom, 0.12, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Swirling Orbital Cloud Bands
+      ctx.strokeStyle = 'rgba(241, 245, 249, 0.34)';
+      ctx.lineWidth = Math.max(10, H * 0.025);
+      ctx.lineCap = 'round';
+      for (let cb = 0; cb < 4; cb++) {
+        const cy = H * (0.58 + cb * 0.085);
+        ctx.beginPath();
+        ctx.moveTo(W * 0.05 + driftX * 1.4, cy + Math.sin(cb + t * 0.4) * 14);
+        ctx.bezierCurveTo(W * 0.35 + driftX, cy - 22, W * 0.65 + driftX, cy + 26, W * 0.98 + driftX, cy - 8);
+        ctx.stroke();
+      }
+
+      // Bright Fresnel Limb Rim inside Earth edge
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.62)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(earthCX, earthCY, earthR - 1, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+
+      ctx.restore();
+
+      // ORBIT-SAT MK-IV pitching nadir-down & projecting volumetric scan cone (Phase 1)
+      const satAlpha = 1 - smoothstep(0.38, 0.50, normT);
+      if (satAlpha > 0.01) {
+        const satX = lerp(W * 0.38, W * 0.50, smoothstep(0.0, 0.42, normT));
+        const satY = lerp(H * 0.27, H * 0.32, smoothstep(0.0, 0.42, normT));
+        const satPitch = lerp(-0.34, 0.0, easeInOutCubic(clamp(normT / 0.34, 0, 1)));
+        const satScale = (Math.min(W, H) / 720) * lerp(1.02, 1.22, smoothstep(0.0, 0.45, normT));
+
+        ctx.save();
+        ctx.globalAlpha = satAlpha;
+
+        // Volumetric Cyan/Emerald Multispectral Scan Cone
+        const coneInt = smoothstep(0.10, 0.26, normT);
+        if (coneInt > 0.01) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          const coneTopY = satY + 34 * satScale;
+          const coneBotY = H * 0.78;
+          const coneHalfW = W * 0.16 * coneInt;
+          const cg = ctx.createLinearGradient(satX, coneTopY, satX, coneBotY);
+          cg.addColorStop(0, 'rgba(52, 211, 153, ' + (0.42 * coneInt).toFixed(3) + ')');
+          cg.addColorStop(0.55, 'rgba(56, 189, 248, ' + (0.18 * coneInt).toFixed(3) + ')');
+          cg.addColorStop(1, 'rgba(56, 189, 248, 0)');
+          ctx.fillStyle = cg;
+          ctx.beginPath();
+          ctx.moveTo(satX - 7 * satScale, coneTopY);
+          ctx.lineTo(satX + 7 * satScale, coneTopY);
+          ctx.lineTo(satX + coneHalfW, coneBotY);
+          ctx.lineTo(satX - coneHalfW, coneBotY);
+          ctx.closePath();
+          ctx.fill();
+
+          // Subtle scan pulse ring descending through cone
+          const pulse = (t * 0.9) % 1;
+          const py = lerp(coneTopY + 12, coneBotY - 12, pulse);
+          const pw = lerp(12 * satScale, coneHalfW * 0.9, pulse);
+          ctx.strokeStyle = 'rgba(110, 231, 183, ' + ((1 - pulse) * 0.45 * coneInt).toFixed(3) + ')';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.ellipse(satX, py, pw, pw * 0.18, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        drawOrbitSatMkIV(ctx, satX, satY, satScale, {
+          wingDeploy: 1,
+          pitch: satPitch,
+          isTR: isTR,
+          hangarCfg: hangarCfg,
+          glintPhase: t * 1.1
+        });
+        ctx.restore();
+      }
+    }
+
+    // 2. Phase 3: Sunlit Anatolian Valley + Sentinel-2 Spectral Scanline
+    if (valleyReveal > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = valleyReveal;
+      drawAnatolianValley(ctx, W, H, t, normT, isTR);
+      ctx.restore();
+    }
+
+    // 3. Phase 2: High-Speed Dive through Layered 3D Cumulus Clouds (0.40..0.82)
+    const cloudDeckAlpha = smoothstep(0.40, 0.54, normT) * (1 - smoothstep(0.68, 0.84, normT));
+    if (cloudDeckAlpha > 0.01) {
+      const diveProg = clamp((normT - 0.40) / 0.42, 0, 1);
+
+      // Soft optical depth fog during peak cloud pierce
+      const fogAlpha = Math.sin(diveProg * Math.PI) * 0.48;
+      if (fogAlpha > 0.01) {
+        ctx.fillStyle = 'rgba(226, 238, 252, ' + fogAlpha.toFixed(3) + ')';
+        ctx.fillRect(0, 0, W, H);
+      }
+
+      ctx.save();
+      for (let i = 0; i < DIVE_CLOUDS.length; i++) {
+        const c = DIVE_CLOUDS[i];
+        const radialScale = 0.55 + diveProg * (1.8 + (1 - c.depth) * 1.4);
+        const cx = W * 0.5 + Math.cos(c.angle) * c.dist * W * 0.58 * radialScale;
+        const cy = H * 0.5 + Math.sin(c.angle) * c.dist * H * 0.52 * radialScale;
+        const rad = c.radius * Math.max(W, H) * (0.75 + diveProg * 1.15);
+        const a = cloudDeckAlpha * (0.42 + (1 - c.depth) * 0.32);
+
+        const cg = ctx.createRadialGradient(cx, cy - rad * 0.22, rad * 0.08, cx, cy, rad);
+        cg.addColorStop(0, 'rgba(255, 255, 255, ' + a.toFixed(3) + ')');
+        cg.addColorStop(0.55, 'rgba(226, 232, 240, ' + (a * 0.65).toFixed(3) + ')');
+        cg.addColorStop(1, 'rgba(148, 163, 184, 0)');
+        ctx.fillStyle = cg;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rad * c.aspect, rad, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 4. Minimal Diegetic Orbital / Spectral Telemetry Readout
+    const altKm = normT < 0.72
+      ? lerp(412, 4.2, easeInOutCubic(clamp((normT - 0.30) / 0.42, 0, 1))).toFixed(1)
+      : lerp(4.2, 1.8, clamp((normT - 0.72) / 0.28, 0, 1)).toFixed(1);
+    const modeLine = normT < 0.42
+      ? (isTR ? 'NADİR KİLİT // OPTİK SENSÖR' : 'NADIR LOCK // OPTICAL PAYLOAD')
+      : (normT < 0.72
+        ? (isTR ? 'ATMOSFERİK DALIŞ // BULUT GEÇİŞİ' : 'OPTICAL DESCENT // CLOUD PIERCE')
+        : 'SENTINEL-2 // NDVI 0.74 • NDWI 0.62');
+
+    drawMinimalTelemetry(ctx, W - 26, Math.round(H * 0.145), [
+      'ALT ' + altKm + ' km  //  GSD ' + (normT > 0.72 ? '10m' : '42m'),
+      modeLine
+    ], true);
+  }
+
+  // ── Scene Definitions & Safe Registration ──────────────────────────────────
+  const LAUNCH_SCENE = {
+    id: 'LAUNCH',
+    durationSec: 6.5,
+    subtitles: [
+      {
+        start: 0.0,
+        end: 0.34,
+        tr: 'T-0: Ana motorlar ateşlendi — ORBIT-SAT MK-IV fırlatma rampasından yükseliyor.',
+        en: 'T-0: Main engines ignited — ORBIT-SAT MK-IV lifting off from the launch pad.'
+      },
+      {
+        start: 0.34,
+        end: 0.58,
+        tr: 'Maksimum dinamik basınç aşıldı. Atmosfer katmanları geride kalıyor.',
+        en: 'Max-Q cleared. Ascending through the upper atmosphere.'
+      },
+      {
+        start: 0.58,
+        end: 1.0,
+        tr: 'Kaporta ayrıldı! ORBIT-SAT MK-IV güneş panellerini yörüngeye açıyor.',
+        en: 'Fairing jettisoned! ORBIT-SAT MK-IV deploying solar arrays in orbit.'
+      }
+    ],
+    render: renderLaunch
+  };
+
+  const CAMERA_DIVE_SCENE = {
+    id: 'CAMERA_DIVE',
+    durationSec: 6.5,
+    subtitles: [
+      {
+        start: 0.0,
+        end: 0.42,
+        tr: 'Yörünge kilidi sağlandı — ORBIT-SAT MK-IV optik sensörlerini vadiye çeviriyor.',
+        en: 'Orbital lock acquired — ORBIT-SAT MK-IV pitching nadir toward the valley.'
+      },
+      {
+        start: 0.42,
+        end: 0.72,
+        tr: 'Bulut katmanlarından yüksek hızlı optik dalış başlatıldı.',
+        en: 'Initiating high-speed optical descent through the cloud deck.'
+      },
+      {
+        start: 0.72,
+        end: 1.0,
+        tr: 'Sentinel-2 çok bantlı NDVI/NDWI taraması: A, B ve C bölgeleri haritalanıyor.',
+        en: 'Sentinel-2 multispectral NDVI/NDWI sweep: mapping Zones A, B, and C.'
+      }
+    ],
+    render: renderCameraDive
+  };
+
+  let _registered = false;
+  function tryRegisterScenes() {
+    if (_registered) return true;
+    const core = global.OrbitV85CutsceneCore;
+    if (core && typeof core.registerScene === 'function') {
+      core.registerScene('LAUNCH', LAUNCH_SCENE);
+      core.registerScene('CAMERA_DIVE', CAMERA_DIVE_SCENE);
+      _registered = true;
+      return true;
+    }
+    return false;
+  }
+
+  if (!tryRegisterScenes()) {
+    let attempts = 0;
+    const retry = function () {
+      if (tryRegisterScenes() || ++attempts > 60) {
+        if (timer) clearInterval(timer);
+      }
+    };
+    if (global.addEventListener) {
+      global.addEventListener('DOMContentLoaded', retry, { once: true });
+      global.addEventListener('load', retry, { once: true });
+    }
+    var timer = setInterval(retry, 100);
+  }
+
+  global.OrbitV85SpaceScenes = {
+    version: '8.5.0',
+    LAUNCH: LAUNCH_SCENE,
+    CAMERA_DIVE: CAMERA_DIVE_SCENE,
+    register: tryRegisterScenes
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+
+<script data-addon="v8_05c_cutscenes_valley.js">
+/* ============================================================================
+ * ORBIT-DIAGNOSIS & Oran Laboratuvarı V8.5
+ * v8_05c_cutscenes_valley.js
+ * Lead Valley, Atmospheric & Finale Cinematics:
+ *   1. DOWNLINK_BEAM (6.5s) — Orbital-to-Valley Volumetric Laser Downlink
+ *   2. TWIN_ISLAND   (7.5s) — 7-Day Twin Island Finale (Balanced vs. Neglected)
+ * Zero pixelation, full-HD smooth anti-aliased realistic 3D cinema.
+ * ============================================================================ */
+(function () {
+  'use strict';
+
+  /* ---------- Math & Motion Easing Helpers ---------- */
+  const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const smoothstep = (e0, e1, x) => {
+    const t = clamp((x - e0) / (e1 - e0), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+  const easeInOutCubic = (t) => {
+    const x = clamp(t, 0, 1);
+    return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+  };
+  const easeInOutSine = (t) => -(Math.cos(Math.PI * clamp(t, 0, 1)) - 1) / 2;
+  const easeOutQuart = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 4);
+
+  // Deterministic pseudo-random for stable procedural stars, clouds, trees, cracks
+  function hash1(n) {
+    const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+    return s - Math.floor(s);
+  }
+
+  function setHighQuality(ctx) {
+    ctx.imageSmoothingEnabled = true;
+    if (ctx.imageSmoothingQuality) ctx.imageSmoothingQuality = 'high';
+  }
+
+  /* ---------- Shared Cinematic Post-Effects ---------- */
+  function drawCinematicVignette(ctx, W, H, strength) {
+    const rad = Math.hypot(W, H) * 0.62;
+    const g = ctx.createRadialGradient(W * 0.5, H * 0.48, rad * 0.35, W * 0.5, H * 0.5, rad);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(0.72, 'rgba(4,8,16,' + (strength * 0.32).toFixed(3) + ')');
+    g.addColorStop(1, 'rgba(2,5,12,' + strength.toFixed(3) + ')');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  function drawAnamorphicFlare(ctx, x, y, radius, colorRgb, alpha) {
+    if (alpha <= 0.004) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Soft core bloom
+    const core = ctx.createRadialGradient(x, y, 0, x, y, radius);
+    core.addColorStop(0, 'rgba(255,255,255,' + (alpha * 0.92).toFixed(3) + ')');
+    core.addColorStop(0.22, 'rgba(' + colorRgb + ',' + (alpha * 0.65).toFixed(3) + ')');
+    core.addColorStop(0.6, 'rgba(' + colorRgb + ',' + (alpha * 0.16).toFixed(3) + ')');
+    core.addColorStop(1, 'rgba(' + colorRgb + ',0)');
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Horizontal anamorphic streak
+    const streakW = radius * 4.4;
+    const streakH = Math.max(2, radius * 0.12);
+    const sg = ctx.createLinearGradient(x - streakW, y, x + streakW, y);
+    sg.addColorStop(0, 'rgba(' + colorRgb + ',0)');
+    sg.addColorStop(0.35, 'rgba(' + colorRgb + ',' + (alpha * 0.25).toFixed(3) + ')');
+    sg.addColorStop(0.5, 'rgba(255,255,255,' + (alpha * 0.72).toFixed(3) + ')');
+    sg.addColorStop(0.65, 'rgba(' + colorRgb + ',' + (alpha * 0.25).toFixed(3) + ')');
+    sg.addColorStop(1, 'rgba(' + colorRgb + ',0)');
+    ctx.fillStyle = sg;
+    ctx.fillRect(x - streakW, y - streakH * 0.5, streakW * 2, streakH);
+
+    ctx.restore();
+  }
+
+  /* ============================================================================
+   * SCENE 1: DOWNLINK_BEAM (6.5s)
+   * Orbital-to-Valley Coherent Volumetric Laser Downlink & Dish Lock-On
+   * ============================================================================ */
+  const DOWNLINK_SUBTITLES = [
+    {
+      start: 0.2,
+      end: 2.3,
+      t0: 0.2,
+      t1: 2.3,
+      tr: 'Yörünge optik bağlantısı kuruldu — yüksek bant genişlikli lazer verisi vadiye iniyor.',
+      en: 'Orbital optical link established — high-bandwidth laser telemetry descending to the valley.'
+    },
+    {
+      start: 2.4,
+      end: 4.4,
+      t0: 2.4,
+      t1: 4.4,
+      tr: 'Alacakaranlık bulut katmanları aşılıyor; Anadolu vadi kulesi hedefe kilitleniyor.',
+      en: 'Piercing twilight cloud decks; the Anatolian valley dish tower is locking onto the beam.'
+    },
+    {
+      start: 4.5,
+      end: 6.3,
+      t0: 4.5,
+      t1: 6.3,
+      tr: 'Sinyal kilitlendi! Spektral su ve bitki sağlığı verileri istasyona aktarıldı.',
+      en: 'Signal locked! Spectral water and vegetation telemetry received by the ground station.'
+    }
+  ];
+
+  // Precomputed stars for DOWNLINK_BEAM
+  const DOWNLINK_STARS = [];
+  for (let i = 0; i < 95; i++) {
+    DOWNLINK_STARS.push({
+      x: hash1(i * 3.1 + 1),
+      y: hash1(i * 5.7 + 2) * 0.55,
+      r: 0.6 + hash1(i * 7.3 + 3) * 1.4,
+      twinkle: hash1(i * 11.9 + 4) * Math.PI * 2,
+      speed: 1.5 + hash1(i * 13.1 + 5) * 2.5
+    });
+  }
+
+  // Precomputed volumetric cumulus clouds for DOWNLINK_BEAM
+  const DOWNLINK_CLOUDS = [];
+  for (let i = 0; i < 14; i++) {
+    DOWNLINK_CLOUDS.push({
+      x: (i / 13) * 1.16 - 0.08 + (hash1(i * 4.3) - 0.5) * 0.07,
+      y: 0.22 + hash1(i * 9.1 + 2) * 0.28,
+      scale: 0.65 + hash1(i * 6.7 + 5) * 0.85,
+      drift: (hash1(i * 2.9) - 0.5) * 0.018,
+      layer: i % 2 // 0 = behind beam, 1 = in front of beam
+    });
+  }
+
+  function drawCumulusPuff(ctx, cx, cy, rx, ry, beamX, beamIntensity, isFront) {
+    ctx.save();
+    const puffs = [
+      { ox: -rx * 0.48, oy: ry * 0.14, r: ry * 0.72 },
+      { ox: -rx * 0.16, oy: -ry * 0.18, r: ry * 0.96 },
+      { ox: rx * 0.22, oy: -ry * 0.08, r: ry * 0.86 },
+      { ox: rx * 0.52, oy: ry * 0.16, r: ry * 0.66 },
+      { ox: 0, oy: ry * 0.22, r: ry * 0.78 }
+    ];
+
+    const distToBeam = Math.abs(cx - beamX);
+    const scatter = clamp(1 - distToBeam / (rx * 2.6 + 90), 0, 1) * beamIntensity;
+
+    for (let i = 0; i < puffs.length; i++) {
+      const p = puffs[i];
+      const px = cx + p.ox;
+      const py = cy + p.oy;
+      const g = ctx.createRadialGradient(px, py - p.r * 0.28, p.r * 0.08, px, py, p.r);
+      const baseAlpha = isFront ? 0.52 : 0.42;
+
+      // Dusk cloud lit softly by twilight + cyan-gold beam forward scatter
+      const rCol = Math.round(lerp(42, 115, scatter));
+      const gCol = Math.round(lerp(48, 225, scatter));
+      const bCol = Math.round(lerp(76, 255, scatter));
+
+      g.addColorStop(0, 'rgba(' + rCol + ',' + gCol + ',' + bCol + ',' + baseAlpha.toFixed(3) + ')');
+      g.addColorStop(0.55, 'rgba(26,34,58,' + (baseAlpha * 0.75).toFixed(3) + ')');
+      g.addColorStop(1, 'rgba(14,20,38,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(px, py, p.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Additive cyan-gold rim glow where laser pierces cloud
+    if (scatter > 0.08) {
+      ctx.globalCompositeOperation = 'lighter';
+      const sg = ctx.createRadialGradient(beamX, cy, 2, beamX, cy, rx * 1.15);
+      sg.addColorStop(0, 'rgba(180,250,255,' + (scatter * 0.45).toFixed(3) + ')');
+      sg.addColorStop(0.45, 'rgba(56,220,248,' + (scatter * 0.22).toFixed(3) + ')');
+      sg.addColorStop(1, 'rgba(56,220,248,0)');
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.ellipse(beamX, cy, rx * 1.15, ry * 0.9, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawWavingFlag(ctx, mastX, mastTopY, scale, t, isTR) {
+    const fw = 36 * scale;
+    const fh = 22 * scale;
+    const segs = 14;
+
+    ctx.save();
+    // Draw sleek metallic flagpole
+    const poleGrad = ctx.createLinearGradient(mastX - 2, mastTopY, mastX + 2, mastTopY);
+    poleGrad.addColorStop(0, '#64748b');
+    poleGrad.addColorStop(0.5, '#e2e8f0');
+    poleGrad.addColorStop(1, '#334155');
+    ctx.strokeStyle = poleGrad;
+    ctx.lineWidth = Math.max(1.5, 2.2 * scale);
+    ctx.beginPath();
+    ctx.moveTo(mastX, mastTopY);
+    ctx.lineTo(mastX, mastTopY + 56 * scale);
+    ctx.stroke();
+
+    // Pole finial orb
+    ctx.fillStyle = '#e2e8f0';
+    ctx.beginPath();
+    ctx.arc(mastX, mastTopY, 2.5 * scale, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Compute wave points
+    const topPts = [];
+    const botPts = [];
+    for (let i = 0; i <= segs; i++) {
+      const u = i / segs;
+      const wave = Math.sin(u * 5.2 - t * 6.5) * (3.2 * scale * u) + Math.sin(u * 9.0 - t * 9.5) * (0.9 * scale * u);
+      const px = mastX + u * fw;
+      topPts.push({ x: px, y: mastTopY + 2 * scale + wave });
+      botPts.push({ x: px, y: mastTopY + 2 * scale + fh + wave * 1.05 });
+    }
+
+    // Clip to flag silhouette for smooth cloth shading & emblem
+    ctx.beginPath();
+    ctx.moveTo(topPts[0].x, topPts[0].y);
+    for (let i = 1; i <= segs; i++) ctx.lineTo(topPts[i].x, topPts[i].y);
+    for (let i = segs; i >= 0; i--) ctx.lineTo(botPts[i].x, botPts[i].y);
+    ctx.closePath();
+
+    if (isTR) {
+      ctx.fillStyle = '#E30A17';
+      ctx.fill();
+      ctx.save();
+      ctx.clip();
+
+      // White crescent & 5-pointed star
+      const cx = mastX + fw * 0.36;
+      const cy = mastTopY + 2 * scale + fh * 0.5 + Math.sin(0.36 * 5.2 - t * 6.5) * (1.2 * scale);
+      const rOut = fh * 0.27;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(cx, cy, rOut, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#E30A17';
+      ctx.beginPath();
+      ctx.arc(cx + rOut * 0.25, cy, rOut * 0.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 5-pointed star
+      const sx = cx + rOut * 1.18;
+      const sy = cy;
+      const sr = rOut * 0.38;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      for (let k = 0; k < 10; k++) {
+        const ang = (k * Math.PI) / 5 - Math.PI / 2;
+        const rad = k % 2 === 0 ? sr : sr * 0.42;
+        const vx = sx + Math.cos(ang) * rad;
+        const vy = sy + Math.sin(ang) * rad;
+        if (k === 0) ctx.moveTo(vx, vy);
+        else ctx.lineTo(vx, vy);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    } else {
+      // Clean silver/cyan aerospace pennant for EN
+      const fg = ctx.createLinearGradient(mastX, mastTopY, mastX + fw, mastTopY + fh);
+      fg.addColorStop(0, '#e2e8f0');
+      fg.addColorStop(0.55, '#cbd5e1');
+      fg.addColorStop(1, '#94a3b8');
+      ctx.fillStyle = fg;
+      ctx.fill();
+      ctx.save();
+      ctx.clip();
+
+      // Cyan aerospace stripe & orbital chevron
+      ctx.fillStyle = '#0ea5e9';
+      ctx.fillRect(mastX, mastTopY + 2 * scale + fh * 0.68, fw, fh * 0.22);
+
+      const cx = mastX + fw * 0.44;
+      const cy = mastTopY + 2 * scale + fh * 0.42 + Math.sin(0.44 * 5.2 - t * 6.5) * (1.2 * scale);
+      ctx.strokeStyle = '#0284c7';
+      ctx.lineWidth = Math.max(1.2, 1.8 * scale);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, fh * 0.34, fh * 0.14, -0.35, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(cx, cy, fh * 0.11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Subtle cloth fold lighting overlay
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(topPts[0].x, topPts[0].y);
+    for (let i = 1; i <= segs; i++) ctx.lineTo(topPts[i].x, topPts[i].y);
+    for (let i = segs; i >= 0; i--) ctx.lineTo(botPts[i].x, botPts[i].y);
+    ctx.closePath();
+    ctx.clip();
+
+    for (let i = 0; i < segs; i++) {
+      const u = i / segs;
+      const slope = Math.cos(u * 5.2 - t * 6.5);
+      const shade = slope > 0 ? 'rgba(255,255,255,' + (slope * 0.16).toFixed(3) + ')' : 'rgba(10,18,32,' + (-slope * 0.22).toFixed(3) + ')';
+      ctx.fillStyle = shade;
+      ctx.fillRect(topPts[i].x, mastTopY - 4 * scale, fw / segs + 1, fh + 12 * scale);
+    }
+    ctx.restore();
+    ctx.restore();
+  }
+
+  function drawTelemetryDishTower(ctx, baseX, baseY, scale, dishAngle, lockPulse, t, isTR) {
+    ctx.save();
+    const h = 118 * scale;
+    const topY = baseY - h;
+    const baseW = 36 * scale;
+    const topW = 12 * scale;
+
+    // Concrete foundation pad with dusk specular rim
+    const padGrad = ctx.createLinearGradient(baseX - baseW * 0.85, baseY - 10 * scale, baseX + baseW * 0.85, baseY + 8 * scale);
+    padGrad.addColorStop(0, '#1e293b');
+    padGrad.addColorStop(0.5, '#334155');
+    padGrad.addColorStop(1, '#0f172a');
+    ctx.fillStyle = padGrad;
+    ctx.beginPath();
+    ctx.moveTo(baseX - baseW * 0.85, baseY + 4 * scale);
+    ctx.lineTo(baseX - baseW * 0.68, baseY - 8 * scale);
+    ctx.lineTo(baseX + baseW * 0.68, baseY - 8 * scale);
+    ctx.lineTo(baseX + baseW * 0.85, baseY + 4 * scale);
+    ctx.closePath();
+    ctx.fill();
+
+    // Metallic lattice tower legs & cross-bracing
+    const legGrad = ctx.createLinearGradient(baseX - baseW * 0.5, baseY, baseX + baseW * 0.5, topY);
+    legGrad.addColorStop(0, '#334155');
+    legGrad.addColorStop(0.45, '#94a3b8');
+    legGrad.addColorStop(0.75, '#cbd5e1');
+    legGrad.addColorStop(1, '#475569');
+
+    ctx.strokeStyle = legGrad;
+    ctx.lineWidth = Math.max(1.8, 3.0 * scale);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(baseX - baseW * 0.5, baseY - 6 * scale);
+    ctx.lineTo(baseX - topW * 0.5, topY);
+    ctx.moveTo(baseX + baseW * 0.5, baseY - 6 * scale);
+    ctx.lineTo(baseX + topW * 0.5, topY);
+    ctx.stroke();
+
+    // Cross-braces
+    ctx.lineWidth = Math.max(1.1, 1.5 * scale);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.72)';
+    const levels = 6;
+    for (let i = 0; i < levels; i++) {
+      const f0 = i / levels;
+      const f1 = (i + 1) / levels;
+      const y0 = lerp(baseY - 8 * scale, topY, f0);
+      const y1 = lerp(baseY - 8 * scale, topY, f1);
+      const w0 = lerp(baseW * 0.5, topW * 0.5, f0);
+      const w1 = lerp(baseW * 0.5, topW * 0.5, f1);
+      ctx.beginPath();
+      ctx.moveTo(baseX - w0, y0);
+      ctx.lineTo(baseX + w1, y1);
+      ctx.moveTo(baseX + w0, y0);
+      ctx.lineTo(baseX - w1, y1);
+      ctx.moveTo(baseX - w1, y1);
+      ctx.lineTo(baseX + w1, y1);
+      ctx.stroke();
+    }
+
+    // Upper observation / gimbal platform
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(baseX - topW * 1.1, topY - 4 * scale, topW * 2.2, 6 * scale);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(baseX - topW * 1.1, topY - 4 * scale, topW * 2.2, 1.6 * scale);
+
+    // Language-gated flag on adjacent mast
+    drawWavingFlag(ctx, baseX + baseW * 0.92, baseY - 58 * scale, scale * 0.92, t, isTR);
+
+    // Parabolic Radio Dish rotating on gimbal
+    const gimbalX = baseX;
+    const gimbalY = topY - 12 * scale;
+    ctx.save();
+    ctx.translate(gimbalX, gimbalY);
+    ctx.rotate(dishAngle);
+
+    const dishR = 34 * scale;
+
+    // Back structural housing
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.arc(0, 4 * scale, dishR * 0.34, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Smooth parabolic dish shell (metallic gradient)
+    const dishGrad = ctx.createLinearGradient(-dishR, -dishR * 0.3, dishR, dishR * 0.4);
+    dishGrad.addColorStop(0, '#e2e8f0');
+    dishGrad.addColorStop(0.35, '#f8fafc');
+    dishGrad.addColorStop(0.7, '#94a3b8');
+    dishGrad.addColorStop(1, '#334155');
+
+    ctx.fillStyle = dishGrad;
+    ctx.beginPath();
+    ctx.moveTo(-dishR, -6 * scale);
+    ctx.quadraticCurveTo(0, dishR * 0.58, dishR, -6 * scale);
+    ctx.quadraticCurveTo(0, dishR * 0.22, -dishR, -6 * scale);
+    ctx.closePath();
+    ctx.fill();
+
+    // Inner specular parabolic cup
+    const innerGrad = ctx.createRadialGradient(0, 2 * scale, 2, 0, 2 * scale, dishR);
+    if (lockPulse > 0.05) {
+      innerGrad.addColorStop(0, 'rgba(167,243,208,' + (0.55 + lockPulse * 0.45).toFixed(3) + ')');
+      innerGrad.addColorStop(0.45, 'rgba(56,189,248,' + (0.35 + lockPulse * 0.3).toFixed(3) + ')');
+      innerGrad.addColorStop(1, '#475569');
+    } else {
+      innerGrad.addColorStop(0, '#cbd5e1');
+      innerGrad.addColorStop(0.6, '#64748b');
+      innerGrad.addColorStop(1, '#334155');
+    }
+    ctx.fillStyle = innerGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, -6 * scale, dishR, dishR * 0.26, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp rim highlight
+    ctx.strokeStyle = lockPulse > 0.05 ? 'rgba(167,243,208,0.9)' : 'rgba(241,245,249,0.85)';
+    ctx.lineWidth = Math.max(1.2, 1.8 * scale);
+    ctx.stroke();
+
+    // Feedhorn tripod struts
+    const feedY = -dishR * 0.72;
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = Math.max(1.1, 1.5 * scale);
+    ctx.beginPath();
+    ctx.moveTo(-dishR * 0.68, -6 * scale);
+    ctx.lineTo(0, feedY);
+    ctx.moveTo(dishR * 0.68, -6 * scale);
+    ctx.lineTo(0, feedY);
+    ctx.moveTo(0, 4 * scale);
+    ctx.lineTo(0, feedY);
+    ctx.stroke();
+
+    // Receiver feedhorn tip
+    ctx.fillStyle = lockPulse > 0.05 ? '#34d399' : '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(0, feedY, 4.2 * scale, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+
+    // Return world coordinates of the feedhorn tip for beam targeting & wave rings
+    const feedDist = 34 * scale * 0.72;
+    const tipX = gimbalX + Math.sin(dishAngle) * feedDist;
+    const tipY = gimbalY - Math.cos(dishAngle) * feedDist;
+
+    ctx.restore();
+    return { x: tipX, y: tipY };
+  }
+
+  function renderDownlinkBeam(ctx, W, H, t, normT, state) {
+    setHighQuality(ctx);
+    const isTR = !!(state && state.isTR);
+
+    // Camera vertical sweep: 0 (high twilight orbit) -> 1 (low-angle valley & dish)
+    const camSweep = easeInOutCubic(smoothstep(0.08, 0.72, normT));
+    const camYOffset = lerp(H * 0.56, 0, camSweep);
+
+    // 1. Deep Twilight-to-Orbit Sky Gradient
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, H);
+    skyGrad.addColorStop(0, '#030712');
+    skyGrad.addColorStop(0.28, '#0b1530');
+    skyGrad.addColorStop(0.58, '#1a2a52');
+    skyGrad.addColorStop(0.82, '#3b3c6b');
+    skyGrad.addColorStop(1, '#6b4764');
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle warm sunset horizon glow on the far ridge
+    const horizonY = H * 0.66 + camYOffset * 0.65;
+    const duskGlow = ctx.createRadialGradient(W * 0.25, horizonY, 10, W * 0.25, horizonY, W * 0.65);
+    duskGlow.addColorStop(0, 'rgba(251, 146, 60, 0.26)');
+    duskGlow.addColorStop(0.45, 'rgba(192, 132, 252, 0.12)');
+    duskGlow.addColorStop(1, 'rgba(15, 23, 42, 0)');
+    ctx.fillStyle = duskGlow;
+    ctx.fillRect(0, 0, W, H);
+
+    // 2. Twinkling Upper-Atmosphere Starfield
+    ctx.save();
+    for (let i = 0; i < DOWNLINK_STARS.length; i++) {
+      const s = DOWNLINK_STARS[i];
+      const sx = s.x * W;
+      const sy = s.y * H + camYOffset * 0.14;
+      if (sy > horizonY - 20) continue;
+      const fade = clamp((horizonY - sy) / (H * 0.35), 0, 1);
+      const tw = 0.55 + 0.45 * Math.sin(t * s.speed + s.twinkle);
+      ctx.fillStyle = 'rgba(226, 238, 255, ' + (fade * tw * 0.85).toFixed(3) + ')';
+      ctx.beginPath();
+      ctx.arc(sx, sy, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Orbital source point (upper-left) and ground dish target (lower-right-center)
+    const towerBaseX = W * 0.66;
+    const towerBaseY = H * 0.77 + camYOffset;
+    const towerScale = clamp(Math.min(W, H) / 720, 0.72, 1.45);
+
+    const beamOriginX = W * 0.26;
+    const beamOriginY = -H * 0.06 + camYOffset * 0.18;
+
+    // Dish rotation locks smoothly onto the incoming beam vector
+    const targetDishAngle = -0.44; // tilted up-left toward orbital beam
+    const dishTrack = easeOutCubic(smoothstep(0.42, 0.64, normT));
+    const dishAngle = lerp(0.18, targetDishAngle, dishTrack);
+
+    // Approximate feedhorn target for beam endpoint
+    const estGimbalX = towerBaseX;
+    const estGimbalY = towerBaseY - 130 * towerScale;
+    const beamEndX = estGimbalX + Math.sin(targetDishAngle) * 24 * towerScale;
+    const beamEndY = estGimbalY - Math.cos(targetDishAngle) * 24 * towerScale;
+
+    // Beam progression & lock-on state
+    const beamProgress = easeOutQuart(smoothstep(0.05, 0.62, normT));
+    const curBeamX = lerp(beamOriginX, beamEndX, beamProgress);
+    const curBeamY = lerp(beamOriginY, beamEndY, beamProgress);
+    const lockActive = smoothstep(0.60, 0.68, normT);
+    const lockPulse = lockActive * (0.78 + 0.22 * Math.sin(t * 7.5));
+
+    // 3. Back-Layer Volumetric Twilight Cumulus Clouds
+    for (let i = 0; i < DOWNLINK_CLOUDS.length; i++) {
+      const c = DOWNLINK_CLOUDS[i];
+      if (c.layer !== 0) continue;
+      const cx = (c.x + t * c.drift) * W;
+      const cy = c.y * H + camYOffset * 0.45;
+      const tBeam = clamp((cy - beamOriginY) / Math.max(1, beamEndY - beamOriginY), 0, 1);
+      const bxAtY = lerp(beamOriginX, beamEndX, tBeam);
+      const beamHere = beamProgress >= tBeam ? 1 : 0;
+      drawCumulusPuff(ctx, cx, cy, 110 * c.scale * towerScale, 42 * c.scale * towerScale, bxAtY, beamHere, false);
+    }
+
+    // 4. Sculpted Smooth-Shaded Anatolian Dusk Hills (Layered Depth Parallax)
+    const hillLayers = [
+      { yBase: 0.68, amp: 0.055, freq: 2.8, phase: 0.6, colTop: '#242c4c', colBot: '#141a30', par: 0.68 },
+      { yBase: 0.74, amp: 0.048, freq: 3.6, phase: 2.1, colTop: '#1c2540', colBot: '#0f1629', par: 0.84 },
+      { yBase: 0.81, amp: 0.036, freq: 2.4, phase: 4.0, colTop: '#162033', colBot: '#090f1d', par: 1.0 }
+    ];
+
+    for (let l = 0; l < hillLayers.length; l++) {
+      const hl = hillLayers[l];
+      const yOff = camYOffset * hl.par;
+      const g = ctx.createLinearGradient(0, H * (hl.yBase - hl.amp) + yOff, 0, H + yOff);
+      g.addColorStop(0, hl.colTop);
+      g.addColorStop(1, hl.colBot);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(0, H + 40);
+      const steps = 48;
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps;
+        const x = u * W;
+        const ridge =
+          Math.sin(u * Math.PI * hl.freq + hl.phase) * H * hl.amp +
+          Math.sin(u * Math.PI * (hl.freq * 2.1) + hl.phase * 1.7) * H * (hl.amp * 0.32);
+        // Subtle plateau under tower on foreground hill
+        const plateau = l === 2 ? Math.exp(-Math.pow((u - 0.66) / 0.09, 2)) * (-H * 0.035) : 0;
+        ctx.lineTo(x, H * hl.yBase + ridge + plateau + yOff);
+      }
+      ctx.lineTo(W, H + 40);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 5. Glistening Reflective Anatolian River catching Cyan Laser Bounce Shimmer
+    ctx.save();
+    const riverY = H * 0.83 + camYOffset;
+    ctx.beginPath();
+    ctx.moveTo(0, riverY + H * 0.09);
+    ctx.bezierCurveTo(W * 0.28, riverY - H * 0.01, W * 0.48, riverY + H * 0.05, W * 0.62, riverY + H * 0.02);
+    ctx.bezierCurveTo(W * 0.78, riverY - H * 0.01, W * 0.9, riverY + H * 0.04, W, riverY + H * 0.02);
+    ctx.lineTo(W, riverY + H * 0.14);
+    ctx.bezierCurveTo(W * 0.78, riverY + H * 0.11, W * 0.45, riverY + H * 0.16, 0, riverY + H * 0.18);
+    ctx.closePath();
+
+    const rivGrad = ctx.createLinearGradient(0, riverY, W, riverY + H * 0.14);
+    rivGrad.addColorStop(0, '#0f223d');
+    rivGrad.addColorStop(0.5, '#16385c');
+    rivGrad.addColorStop(0.68, lockActive > 0.1 ? '#17546e' : '#133152');
+    rivGrad.addColorStop(1, '#0c1c34');
+    ctx.fillStyle = rivGrad;
+    ctx.fill();
+
+    // Animated cyan/emerald bounce shimmer ribbons on the river
+    ctx.clip();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 22; i++) {
+      const rx = ((i / 22) * 0.85 + 0.08) * W + Math.sin(t * 1.8 + i) * 14;
+      const ry = riverY + H * (0.02 + hash1(i * 5.1) * 0.11);
+      const dist = Math.abs(rx - towerBaseX) / (W * 0.45);
+      const bounce = clamp(1 - dist, 0.12, 1) * (0.25 + lockActive * 0.75);
+      const rw = (22 + hash1(i * 7.7) * 44) * towerScale;
+      ctx.fillStyle = lockActive > 0.2
+        ? 'rgba(72, 238, 224, ' + (bounce * 0.34).toFixed(3) + ')'
+        : 'rgba(100, 195, 255, ' + (bounce * 0.22).toFixed(3) + ')';
+      ctx.beginPath();
+      ctx.ellipse(rx, ry, rw, 1.8 * towerScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 6. High-Detail Metallic Telemetry Radio Dish Tower
+    const feedTip = drawTelemetryDishTower(ctx, towerBaseX, towerBaseY, towerScale, dishAngle, lockPulse, t, isTR);
+
+    // 7. Multi-Layered Volumetric Cyan-Gold Coherent Laser Downlink Beam
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const bx1 = beamOriginX;
+    const by1 = beamOriginY;
+    const bx2 = beamProgress >= 0.99 ? feedTip.x : curBeamX;
+    const by2 = beamProgress >= 0.99 ? feedTip.y : curBeamY;
+
+    // Outer soft atmospheric scattering cone
+    const coneGrad = ctx.createLinearGradient(bx1, by1, bx2, by2);
+    coneGrad.addColorStop(0, 'rgba(56, 189, 248, 0.06)');
+    coneGrad.addColorStop(0.5, 'rgba(34, 211, 238, 0.16)');
+    coneGrad.addColorStop(1, 'rgba(251, 191, 36, 0.22)');
+
+    const dx = bx2 - bx1;
+    const dy = by2 - by1;
+    const len = Math.max(1, Math.hypot(dx, dy));
+    const nx = -dy / len;
+    const ny = dx / len;
+    const wTop = 10 * towerScale;
+    const wBot = 46 * towerScale;
+
+    ctx.fillStyle = coneGrad;
+    ctx.beginPath();
+    ctx.moveTo(bx1 + nx * wTop, by1 + ny * wTop);
+    ctx.lineTo(bx2 + nx * wBot, by2 + ny * wBot);
+    ctx.lineTo(bx2 - nx * wBot, by2 - ny * wBot);
+    ctx.lineTo(bx1 - nx * wTop, by1 - ny * wTop);
+    ctx.closePath();
+    ctx.fill();
+
+    // Mid cyan-gold laser halo
+    ctx.strokeStyle = 'rgba(56, 224, 248, 0.42)';
+    ctx.lineWidth = 10 * towerScale;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(bx1, by1);
+    ctx.lineTo(bx2, by2);
+    ctx.stroke();
+
+    // Warm gold harmonic sheath
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.34)';
+    ctx.lineWidth = 5 * towerScale;
+    ctx.beginPath();
+    ctx.moveTo(bx1, by1);
+    ctx.lineTo(bx2, by2);
+    ctx.stroke();
+
+    // Blazing thin white-cyan coherent core
+    ctx.strokeStyle = 'rgba(240, 253, 255, 0.96)';
+    ctx.lineWidth = 2.1 * towerScale;
+    ctx.beginPath();
+    ctx.moveTo(bx1, by1);
+    ctx.lineTo(bx2, by2);
+    ctx.stroke();
+
+    // Traveling luminous data-pulse rings gliding down the laser
+    const beamAngle = Math.atan2(dy, dx);
+    for (let i = 0; i < 6; i++) {
+      const u = ((t * 0.82 + i / 6) % 1);
+      if (u > beamProgress) continue;
+      const px = lerp(bx1, bx2, u);
+      const py = lerp(by1, by2, u);
+      const pulseR = (8 + u * 12) * towerScale;
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(beamAngle);
+      ctx.strokeStyle = i % 2 === 0 ? 'rgba(186, 250, 255, 0.85)' : 'rgba(253, 224, 71, 0.78)';
+      ctx.lineWidth = 1.8 * towerScale;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, pulseR * 0.32, pulseR, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // 8. Front-Layer Cumulus Clouds (depth layering over beam)
+    for (let i = 0; i < DOWNLINK_CLOUDS.length; i++) {
+      const c = DOWNLINK_CLOUDS[i];
+      if (c.layer !== 1) continue;
+      const cx = (c.x + t * c.drift * 1.3) * W;
+      const cy = c.y * H + camYOffset * 0.52;
+      const tBeam = clamp((cy - beamOriginY) / Math.max(1, beamEndY - beamOriginY), 0, 1);
+      const bxAtY = lerp(beamOriginX, beamEndX, tBeam);
+      const beamHere = beamProgress >= tBeam ? 1 : 0;
+      drawCumulusPuff(ctx, cx, cy, 98 * c.scale * towerScale, 36 * c.scale * towerScale, bxAtY, beamHere, true);
+    }
+
+    // 9. Lock-On Emerald Confirmation Pulse & Expanding Telemetry Wave Rings
+    if (lockActive > 0.02) {
+      drawAnamorphicFlare(ctx, feedTip.x, feedTip.y, 44 * towerScale, '52, 211, 153', lockPulse * 0.95);
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let r = 0; r < 3; r++) {
+        const phase = ((t * 0.95 + r * 0.33) % 1);
+        const rad = (14 + phase * 155) * towerScale;
+        const alpha = (1 - phase) * lockActive * 0.72;
+        ctx.strokeStyle = 'rgba(52, 211, 153, ' + alpha.toFixed(3) + ')';
+        ctx.lineWidth = Math.max(1.2, (2.8 - phase * 1.8) * towerScale);
+        ctx.beginPath();
+        ctx.ellipse(feedTip.x, feedTip.y, rad, rad * 0.56, -0.22, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Subtle orbital relay glint at top of beam
+    drawAnamorphicFlare(ctx, beamOriginX, Math.max(18, beamOriginY + 28), 26 * towerScale, '56, 224, 248', 0.72);
+
+    // 10. Minimal Aerospace Telemetry Readout (clean mono, zero neon pills)
+    const hudAlpha = smoothstep(0.08, 0.22, normT) * (1 - smoothstep(0.92, 1.0, normT));
+    if (hudAlpha > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = hudAlpha;
+      const pad = Math.round(W * 0.036);
+      const hudY = Math.round(H * 0.175);
+      ctx.font = '600 ' + Math.max(11, Math.round(12 * towerScale)) + 'px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.88)';
+      const titleLine = isTR ? 'OPTİK İNDİRME // 1.42 Gbps' : 'OPTICAL DOWNLINK // 1.42 Gbps';
+      const statusLine = lockActive > 0.4
+        ? (isTR ? 'DURUM: KİLİTLENDİ  •  SNR 42.8 dB' : 'STATUS: LOCKED  •  SNR 42.8 dB')
+        : (isTR ? 'DURUM: HİZALANIYOR  •  AZ 248.4°' : 'STATUS: ACQUIRING  •  AZ 248.4°');
+      ctx.fillText(titleLine, pad, hudY);
+      ctx.fillStyle = lockActive > 0.4 ? 'rgba(52, 211, 153, 0.95)' : 'rgba(125, 211, 252, 0.88)';
+      ctx.fillText(statusLine, pad, hudY + 18);
+      ctx.restore();
+    }
+
+    drawCinematicVignette(ctx, W, H, 0.52);
+  }
+
+  /* ============================================================================
+   * SCENE 2: TWIN_ISLAND (7.5s)
+   * 7-Day Twin Island Finale — Balanced Future vs. Neglected Future
+   * ============================================================================ */
+  const TWIN_ISLAND_SUBTITLES = [
+    {
+      start: 0.3,
+      end: 2.6,
+      t0: 0.3,
+      t1: 2.6,
+      tr: 'Yedi günün ardından iki farklı gelecek yan yana uzanıyor.',
+      en: 'After seven days, two divergent futures stand side by side.'
+    },
+    {
+      start: 2.7,
+      end: 5.0,
+      t0: 2.7,
+      t1: 5.0,
+      tr: 'Solda %18 gölge kanopisi ve dengeli sulamayla nefes alan verimli vadi.',
+      en: 'On the left, a thriving valley protected by an 18% shade canopy and balanced irrigation.'
+    },
+    {
+      start: 5.1,
+      end: 7.2,
+      t0: 5.1,
+      t1: 7.2,
+      tr: 'Sağda ihmalin bedeli: artan buharlaşma, çatlamış toprak ve çekilen sular.',
+      en: 'On the right, the cost of neglect: rising evaporation, cracked soil, and receding water.'
+    }
+  ];
+
+  // Precomputed trees for Left (Thriving) & Right (Neglected) islands
+  const THRIVING_TREES = [
+    { u: -0.68, v: -0.06, s: 1.05, type: 'canopy' },
+    { u: -0.54, v: -0.18, s: 1.25, type: 'pine' },
+    { u: -0.38, v: -0.24, s: 1.15, type: 'canopy' },
+    { u: -0.22, v: -0.14, s: 0.95, type: 'canopy' },
+    { u: -0.08, v: -0.28, s: 1.32, type: 'pine' },
+    { u: 0.14, v: -0.22, s: 1.18, type: 'canopy' },
+    { u: 0.34, v: -0.15, s: 1.08, type: 'pine' },
+    { u: 0.52, v: -0.08, s: 0.96, type: 'canopy' },
+    { u: 0.66, v: 0.02, s: 0.85, type: 'pine' },
+    { u: -0.44, v: 0.04, s: 0.92, type: 'canopy' },
+    { u: 0.24, v: 0.02, s: 0.9, type: 'canopy' }
+  ];
+
+  const WITHERED_TREES = [
+    { u: -0.55, v: -0.12, s: 1.05 },
+    { u: -0.24, v: -0.22, s: 1.2 },
+    { u: 0.08, v: -0.18, s: 1.1 },
+    { u: 0.42, v: -0.1, s: 0.95 },
+    { u: 0.62, v: 0.0, s: 0.8 }
+  ];
+
+  function drawThrivingTree(ctx, x, y, s, type, t, idx) {
+    const sway = Math.sin(t * 1.9 + idx * 1.3) * 2.2 * s;
+    ctx.save();
+
+    // Soft ground contact shadow
+    ctx.fillStyle = 'rgba(18, 42, 24, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(x + 4 * s, y + 2 * s, 11 * s, 4 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Trunk
+    ctx.strokeStyle = '#5c4033';
+    ctx.lineWidth = Math.max(1.5, 2.8 * s);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(x + sway * 0.4, y - 10 * s, x + sway, y - 18 * s);
+    ctx.stroke();
+
+    if (type === 'pine') {
+      // Layered evergreen silhouette with golden-hour sunlit left rim
+      for (let tier = 0; tier < 3; tier++) {
+        const ty = y - (10 + tier * 7.5) * s;
+        const tw = (12 - tier * 2.6) * s;
+        const th = (11 - tier * 1.5) * s;
+        const tx = x + sway * (0.5 + tier * 0.25);
+        const pg = ctx.createLinearGradient(tx - tw, ty, tx + tw, ty + th);
+        pg.addColorStop(0, '#4d9a54');
+        pg.addColorStop(0.5, '#256338');
+        pg.addColorStop(1, '#143b24');
+        ctx.fillStyle = pg;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty - th);
+        ctx.lineTo(tx - tw, ty + 2 * s);
+        ctx.lineTo(tx + tw, ty + 2 * s);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else {
+      // Lush shade-canopy clusters
+      const puffs = [
+        { ox: -6 * s, oy: -18 * s, r: 8.5 * s },
+        { ox: 6 * s, oy: -17 * s, r: 8.0 * s },
+        { ox: 0, oy: -23 * s, r: 9.8 * s }
+      ];
+      for (let i = 0; i < puffs.length; i++) {
+        const p = puffs[i];
+        const cx = x + p.ox + sway;
+        const cy = y + p.oy;
+        const cg = ctx.createRadialGradient(cx - p.r * 0.35, cy - p.r * 0.35, p.r * 0.1, cx, cy, p.r);
+        cg.addColorStop(0, '#86cc5a');
+        cg.addColorStop(0.52, '#3a8444');
+        cg.addColorStop(1, '#1d4d2c');
+        ctx.fillStyle = cg;
+        ctx.beginPath();
+        ctx.arc(cx, cy, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawWitheredTree(ctx, x, y, s) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(42, 34, 28, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(x + 3 * s, y + 1.5 * s, 7 * s, 2.5 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#574c44';
+    ctx.lineWidth = Math.max(1.2, 2.2 * s);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - 1 * s, y - 16 * s);
+    ctx.moveTo(x - 0.5 * s, y - 9 * s);
+    ctx.lineTo(x - 8 * s, y - 16 * s);
+    ctx.moveTo(x - 1 * s, y - 13 * s);
+    ctx.lineTo(x + 7 * s, y - 20 * s);
+    ctx.moveTo(x - 1 * s, y - 16 * s);
+    ctx.lineTo(x - 4 * s, y - 23 * s);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawThrivingIsland(ctx, cx, cy, rx, ry, t, scale) {
+    ctx.save();
+
+    // 1. Soft water-reflection beneath left island
+    ctx.save();
+    ctx.globalAlpha = 0.26;
+    const refGrad = ctx.createLinearGradient(cx, cy + ry * 0.1, cx, cy + ry * 1.15);
+    refGrad.addColorStop(0, '#3b7d4e');
+    refGrad.addColorStop(0.5, '#d4a359');
+    refGrad.addColorStop(1, 'rgba(30, 82, 118, 0)');
+    ctx.fillStyle = refGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + ry * 0.52, rx * 0.96, ry * 0.55, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 2. Sculpted 3D rocky cliff base with sunlit strata
+    const baseGrad = ctx.createLinearGradient(cx - rx, cy, cx + rx, cy + ry * 0.55);
+    baseGrad.addColorStop(0, '#8b7355');
+    baseGrad.addColorStop(0.45, '#5e503f');
+    baseGrad.addColorStop(1, '#362e26');
+    ctx.fillStyle = baseGrad;
+    ctx.beginPath();
+    ctx.moveTo(cx - rx * 0.96, cy + ry * 0.05);
+    ctx.quadraticCurveTo(cx - rx * 0.65, cy + ry * 0.44, cx, cy + ry * 0.46);
+    ctx.quadraticCurveTo(cx + rx * 0.72, cy + ry * 0.42, cx + rx * 0.96, cy + ry * 0.05);
+    ctx.closePath();
+    ctx.fill();
+
+    // 3. Layered smooth-shaded emerald hills (PBR sunlit left -> shaded right)
+    const hillGrad = ctx.createLinearGradient(cx - rx * 0.8, cy - ry * 0.75, cx + rx * 0.85, cy + ry * 0.25);
+    hillGrad.addColorStop(0, '#88c963');
+    hillGrad.addColorStop(0.38, '#4a984e');
+    hillGrad.addColorStop(0.75, '#2b6b3e');
+    hillGrad.addColorStop(1, '#1b472c');
+    ctx.fillStyle = hillGrad;
+    ctx.beginPath();
+    ctx.moveTo(cx - rx * 0.98, cy + ry * 0.08);
+    ctx.bezierCurveTo(cx - rx * 0.82, cy - ry * 0.55, cx - rx * 0.28, cy - ry * 0.82, cx + rx * 0.05, cy - ry * 0.56);
+    ctx.bezierCurveTo(cx + rx * 0.38, cy - ry * 0.72, cx + rx * 0.82, cy - ry * 0.36, cx + rx * 0.98, cy + ry * 0.08);
+    ctx.quadraticCurveTo(cx, cy + ry * 0.34, cx - rx * 0.98, cy + ry * 0.08);
+    ctx.closePath();
+    ctx.fill();
+
+    // 4. Golden wheat fields (contoured sunlit patches)
+    const wheatGrad = ctx.createLinearGradient(cx - rx * 0.5, cy - ry * 0.1, cx + rx * 0.2, cy + ry * 0.2);
+    wheatGrad.addColorStop(0, '#f3c65f');
+    wheatGrad.addColorStop(0.6, '#d99e3b');
+    wheatGrad.addColorStop(1, '#a67628');
+    ctx.fillStyle = wheatGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx - rx * 0.24, cy + ry * 0.02, rx * 0.32, ry * 0.16, -0.12, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.ellipse(cx + rx * 0.34, cy + ry * 0.04, rx * 0.22, ry * 0.11, 0.14, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 5. Gleaming blue irrigation canals winding through the valley
+    ctx.save();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = Math.max(2.2, 4.2 * scale);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - rx * 0.04, cy - ry * 0.44);
+    ctx.bezierCurveTo(cx + rx * 0.08, cy - ry * 0.18, cx - rx * 0.12, cy + ry * 0.02, cx + rx * 0.06, cy + ry * 0.24);
+    ctx.stroke();
+
+    // Specular water glint along canal
+    ctx.strokeStyle = 'rgba(224, 247, 255, 0.82)';
+    ctx.lineWidth = Math.max(1.0, 1.6 * scale);
+    ctx.beginPath();
+    ctx.moveTo(cx - rx * 0.03, cy - ry * 0.42);
+    ctx.bezierCurveTo(cx + rx * 0.09, cy - ry * 0.18, cx - rx * 0.11, cy + ry * 0.02, cx + rx * 0.05, cy + ry * 0.22);
+    ctx.stroke();
+    ctx.restore();
+
+    // 6. Lush swaying evergreen & shade-canopy trees
+    for (let i = 0; i < THRIVING_TREES.length; i++) {
+      const tr = THRIVING_TREES[i];
+      drawThrivingTree(ctx, cx + tr.u * rx * 0.88, cy + tr.v * ry * 1.1, tr.s * scale, tr.type, t, i);
+    }
+
+    // 7. Soft morning river mist drifting across the lower valley
+    ctx.save();
+    const mistDrift = Math.sin(t * 0.6) * 16 * scale;
+    const mistGrad = ctx.createRadialGradient(cx + mistDrift, cy + ry * 0.14, 4, cx + mistDrift, cy + ry * 0.14, rx * 0.72);
+    mistGrad.addColorStop(0, 'rgba(255, 248, 232, 0.26)');
+    mistGrad.addColorStop(0.55, 'rgba(224, 242, 254, 0.12)');
+    mistGrad.addColorStop(1, 'rgba(224, 242, 254, 0)');
+    ctx.fillStyle = mistGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx + mistDrift, cy + ry * 0.14, rx * 0.72, ry * 0.24, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 8. Tiny gliding birds overhead
+    ctx.save();
+    ctx.strokeStyle = 'rgba(42, 36, 32, 0.72)';
+    ctx.lineWidth = Math.max(1.1, 1.4 * scale);
+    ctx.lineCap = 'round';
+    for (let b = 0; b < 5; b++) {
+      const bx = cx - rx * 0.45 + ((t * 22 + b * 46) % (rx * 1.15));
+      const by = cy - ry * (0.92 + b * 0.09) + Math.sin(t * 2.2 + b * 1.7) * 8 * scale;
+      const flap = Math.sin(t * 7.5 + b * 2.1) * 3.5 * scale;
+      const bs = (4.5 + (b % 2) * 1.5) * scale;
+      ctx.beginPath();
+      ctx.moveTo(bx - bs, by + flap);
+      ctx.quadraticCurveTo(bx - bs * 0.45, by - bs * 0.4, bx, by);
+      ctx.quadraticCurveTo(bx + bs * 0.45, by - bs * 0.4, bx + bs, by + flap);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  function drawNeglectedIsland(ctx, cx, cy, rx, ry, t, scale) {
+    ctx.save();
+
+    // 1. Muted ochre-slate reflection beneath right island
+    ctx.save();
+    ctx.globalAlpha = 0.22;
+    const refGrad = ctx.createLinearGradient(cx, cy + ry * 0.1, cx, cy + ry * 1.15);
+    refGrad.addColorStop(0, '#8a7356');
+    refGrad.addColorStop(0.5, '#59544e');
+    refGrad.addColorStop(1, 'rgba(65, 76, 88, 0)');
+    ctx.fillStyle = refGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + ry * 0.52, rx * 0.94, ry * 0.52, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 2. Arid rocky base
+    const baseGrad = ctx.createLinearGradient(cx - rx, cy, cx + rx, cy + ry * 0.52);
+    baseGrad.addColorStop(0, '#6e5e4e');
+    baseGrad.addColorStop(0.5, '#4f463e');
+    baseGrad.addColorStop(1, '#312c28');
+    ctx.fillStyle = baseGrad;
+    ctx.beginPath();
+    ctx.moveTo(cx - rx * 0.94, cy + ry * 0.06);
+    ctx.quadraticCurveTo(cx - rx * 0.62, cy + ry * 0.42, cx, cy + ry * 0.44);
+    ctx.quadraticCurveTo(cx + rx * 0.68, cy + ry * 0.4, cx + rx * 0.94, cy + ry * 0.06);
+    ctx.closePath();
+    ctx.fill();
+
+    // 3. Parched ochre terrain hills
+    const hillGrad = ctx.createLinearGradient(cx - rx * 0.75, cy - ry * 0.65, cx + rx * 0.85, cy + ry * 0.25);
+    hillGrad.addColorStop(0, '#c2a070');
+    hillGrad.addColorStop(0.45, '#9c7c52');
+    hillGrad.addColorStop(0.8, '#735c42');
+    hillGrad.addColorStop(1, '#4d3e30');
+    ctx.fillStyle = hillGrad;
+    ctx.beginPath();
+    ctx.moveTo(cx - rx * 0.96, cy + ry * 0.08);
+    ctx.bezierCurveTo(cx - rx * 0.78, cy - ry * 0.48, cx - rx * 0.25, cy - ry * 0.72, cx + rx * 0.06, cy - ry * 0.5);
+    ctx.bezierCurveTo(cx + rx * 0.42, cy - ry * 0.62, cx + rx * 0.8, cy - ry * 0.32, cx + rx * 0.96, cy + ry * 0.08);
+    ctx.quadraticCurveTo(cx, cy + ry * 0.32, cx - rx * 0.96, cy + ry * 0.08);
+    ctx.closePath();
+    ctx.fill();
+
+    // 4. Dry low-water riverbed channel
+    ctx.save();
+    ctx.strokeStyle = '#5c4b39';
+    ctx.lineWidth = Math.max(2.6, 5.2 * scale);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - rx * 0.05, cy - ry * 0.38);
+    ctx.bezierCurveTo(cx + rx * 0.08, cy - ry * 0.14, cx - rx * 0.1, cy + ry * 0.04, cx + rx * 0.04, cy + ry * 0.22);
+    ctx.stroke();
+
+    // Thin receding puddle glint
+    ctx.strokeStyle = 'rgba(148, 175, 190, 0.48)';
+    ctx.lineWidth = Math.max(0.9, 1.4 * scale);
+    ctx.beginPath();
+    ctx.moveTo(cx - rx * 0.06, cy + ry * 0.05);
+    ctx.lineTo(cx + rx * 0.01, cy + ry * 0.16);
+    ctx.stroke();
+    ctx.restore();
+
+    // 5. Delicate cracked ochre soil fissures
+    ctx.save();
+    ctx.strokeStyle = 'rgba(68, 48, 30, 0.42)';
+    ctx.lineWidth = Math.max(0.8, 1.0 * scale);
+    for (let c = 0; c < 11; c++) {
+      const fx = cx + (hash1(c * 4.7 + 1) - 0.5) * rx * 1.18;
+      const fy = cy + (hash1(c * 6.3 + 2) - 0.42) * ry * 0.48;
+      ctx.beginPath();
+      ctx.moveTo(fx, fy);
+      ctx.lineTo(fx + (hash1(c * 9.1) - 0.5) * 18 * scale, fy + (hash1(c * 2.3) - 0.5) * 10 * scale);
+      ctx.lineTo(fx + (hash1(c * 11.7) - 0.5) * 26 * scale, fy + (hash1(c * 5.9) - 0.5) * 14 * scale);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 6. Stark withered tree silhouettes
+    for (let i = 0; i < WITHERED_TREES.length; i++) {
+      const wt = WITHERED_TREES[i];
+      drawWitheredTree(ctx, cx + wt.u * rx * 0.85, cy + wt.v * ry * 1.05, wt.s * scale);
+    }
+
+    // 7. Rising heat-shimmer evaporation particles (18% shade-canopy contrast)
+    ctx.save();
+    for (let p = 0; p < 16; p++) {
+      const life = ((t * 0.42 + p / 16) % 1);
+      const px = cx + (hash1(p * 8.3 + 3) - 0.5) * rx * 1.25 + Math.sin(t * 3.2 + p) * 5 * scale;
+      const py = cy + ry * 0.06 - life * ry * 1.15;
+      const alpha = Math.sin(life * Math.PI) * 0.28;
+      ctx.strokeStyle = 'rgba(235, 212, 178, ' + alpha.toFixed(3) + ')';
+      ctx.lineWidth = Math.max(1.0, 1.5 * scale);
+      ctx.beginPath();
+      ctx.moveTo(px, py + 9 * scale);
+      ctx.quadraticCurveTo(px + Math.sin(t * 5 + p) * 4 * scale, py, px, py - 9 * scale);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  function drawEditorialLabel(ctx, x, y, title, subtitle, align, alpha, scale) {
+    if (alpha <= 0.01) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    const boxW = Math.round(256 * scale);
+    const boxH = Math.round(54 * scale);
+    const bx = align === 'left' ? x : x - boxW;
+    const by = y;
+
+    // Soft dark editorial scrim for 100% legibility
+    const scrim = ctx.createLinearGradient(bx, by, bx + boxW, by + boxH);
+    scrim.addColorStop(0, 'rgba(8, 13, 24, 0.72)');
+    scrim.addColorStop(1, 'rgba(8, 13, 24, 0.48)');
+    ctx.fillStyle = scrim;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(bx, by, boxW, boxH, 8 * scale);
+    else ctx.rect(bx, by, boxW, boxH);
+    ctx.fill();
+
+    // Subtle accent hairline on left/right edge
+    ctx.fillStyle = align === 'left' ? 'rgba(74, 222, 128, 0.85)' : 'rgba(217, 158, 92, 0.85)';
+    ctx.fillRect(align === 'left' ? bx : bx + boxW - 3 * scale, by + 8 * scale, 3 * scale, boxH - 16 * scale);
+
+    ctx.textAlign = align;
+    const tx = align === 'left' ? bx + 14 * scale : bx + boxW - 14 * scale;
+    ctx.font = '700 ' + Math.max(13, Math.round(16 * scale)) + 'px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(title, tx, by + 24 * scale);
+
+    ctx.font = '500 ' + Math.max(10, Math.round(11.5 * scale)) + 'px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.84)';
+    ctx.fillText(subtitle, tx, by + 42 * scale);
+
+    ctx.restore();
+  }
+
+  function renderTwinIsland(ctx, W, H, t, normT, state) {
+    setHighQuality(ctx);
+    const isTR = !!(state && state.isTR);
+    const scale = clamp(Math.min(W, H) / 720, 0.72, 1.45);
+
+    // Sweeping drone orbit: slow breathing cinematic rise & subtle lateral drift
+    const orbitRise = easeInOutSine(smoothstep(0.0, 0.85, normT));
+    const droneZoom = lerp(0.94, 1.08, orbitRise);
+    const dronePanX = Math.sin(normT * Math.PI * 0.9) * W * 0.018;
+    const horizonY = H * lerp(0.52, 0.44, orbitRise);
+
+    // 1. Dual-Mood Atmospheric Sky (Warm Golden-Hour Left -> Cool Dusty Overcast Right)
+    const skyLeft = ctx.createLinearGradient(0, 0, 0, horizonY);
+    skyLeft.addColorStop(0, '#1c426e');
+    skyLeft.addColorStop(0.55, '#5ea4d8');
+    skyLeft.addColorStop(1, '#f7c588');
+    ctx.fillStyle = skyLeft;
+    ctx.fillRect(0, 0, W, horizonY + 2);
+
+    // Blend cool dusty overcast haze across the right half
+    ctx.save();
+    const rightMask = ctx.createLinearGradient(W * 0.34, 0, W * 0.74, 0);
+    rightMask.addColorStop(0, 'rgba(130, 140, 150, 0)');
+    rightMask.addColorStop(1, 'rgba(128, 136, 144, 0.88)');
+    ctx.fillStyle = rightMask;
+    ctx.fillRect(0, 0, W, horizonY + 2);
+    ctx.restore();
+
+    // Warm golden-hour sun & volumetric glow on the left sky
+    const sunX = W * 0.2 + dronePanX * 0.4;
+    const sunY = horizonY - H * 0.14;
+    const sunGlow = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, W * 0.36);
+    sunGlow.addColorStop(0, 'rgba(255, 248, 220, 0.95)');
+    sunGlow.addColorStop(0.16, 'rgba(253, 211, 134, 0.55)');
+    sunGlow.addColorStop(0.5, 'rgba(251, 176, 98, 0.16)');
+    sunGlow.addColorStop(1, 'rgba(251, 176, 98, 0)');
+    ctx.fillStyle = sunGlow;
+    ctx.fillRect(0, 0, W, horizonY + H * 0.1);
+
+    // 2. Reflective Ocean / Lake Plane
+    const waterGrad = ctx.createLinearGradient(0, horizonY, 0, H);
+    waterGrad.addColorStop(0, '#3a6a8c');
+    waterGrad.addColorStop(0.35, '#1e4868');
+    waterGrad.addColorStop(1, '#0d2238');
+    ctx.fillStyle = waterGrad;
+    ctx.fillRect(0, horizonY, W, H - horizonY);
+
+    // Warm golden specular sun path on left water + muted dusty sheen on right water
+    const waterWarm = ctx.createRadialGradient(sunX, horizonY + 10, 6, sunX, horizonY + H * 0.25, W * 0.38);
+    waterWarm.addColorStop(0, 'rgba(254, 224, 156, 0.45)');
+    waterWarm.addColorStop(0.5, 'rgba(245, 184, 108, 0.14)');
+    waterWarm.addColorStop(1, 'rgba(245, 184, 108, 0)');
+    ctx.fillStyle = waterWarm;
+    ctx.fillRect(0, horizonY, W, H - horizonY);
+
+    const waterCool = ctx.createLinearGradient(W * 0.4, horizonY, W * 0.85, horizonY);
+    waterCool.addColorStop(0, 'rgba(110, 120, 128, 0)');
+    waterCool.addColorStop(1, 'rgba(92, 102, 112, 0.38)');
+    ctx.fillStyle = waterCool;
+    ctx.fillRect(0, horizonY, W, H - horizonY);
+
+    // Animated specular water ripples
+    ctx.save();
+    for (let i = 0; i < 36; i++) {
+      const depth = hash1(i * 3.7 + 1);
+      const ry = horizonY + 8 + Math.pow(depth, 1.45) * (H - horizonY - 16);
+      const rx = hash1(i * 7.1 + 2) * W + Math.sin(t * 1.4 + i) * (10 + depth * 14);
+      const rw = (18 + depth * 52) * scale;
+      const isLeftSide = rx < W * 0.5;
+      ctx.fillStyle = isLeftSide
+        ? 'rgba(255, 236, 186, ' + (0.09 + depth * 0.16).toFixed(3) + ')'
+        : 'rgba(190, 202, 212, ' + (0.06 + depth * 0.1).toFixed(3) + ')';
+      ctx.beginPath();
+      ctx.ellipse(rx, ry, rw, (1.1 + depth * 1.4) * scale, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 3. Dual Sculpted 3D Islands (floating cleanly in the reflective lake)
+    const islandY = horizonY + H * lerp(0.14, 0.18, orbitRise);
+    const islandRx = W * 0.205 * droneZoom;
+    const islandRy = H * 0.175 * droneZoom;
+
+    const leftCx = W * 0.275 + dronePanX;
+    const rightCx = W * 0.725 + dronePanX;
+
+    drawThrivingIsland(ctx, leftCx, islandY, islandRx, islandRy, t, scale * droneZoom);
+    drawNeglectedIsland(ctx, rightCx, islandY, islandRx, islandRy, t, scale * droneZoom);
+
+    // Subtle shoreline water foam rings around both islands
+    ctx.save();
+    ctx.strokeStyle = 'rgba(240, 249, 255, 0.32)';
+    ctx.lineWidth = Math.max(1.2, 1.8 * scale);
+    const wavePulse = 1 + Math.sin(t * 2.1) * 0.014;
+    ctx.beginPath();
+    ctx.ellipse(leftCx, islandY + islandRy * 0.2, islandRx * 0.98 * wavePulse, islandRy * 0.25 * wavePulse, 0, 0.08, Math.PI - 0.08);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(205, 214, 222, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(rightCx, islandY + islandRy * 0.2, islandRx * 0.96 * wavePulse, islandRy * 0.24 * wavePulse, 0, 0.08, Math.PI - 0.08);
+    ctx.stroke();
+    ctx.restore();
+
+    // 4. Razor-Clean Editorial Comparison Labels (with soft dark scrim & easeOutCubic entrance)
+    const labelIn = easeOutCubic(smoothstep(0.18, 0.34, normT));
+    const labelOut = 1 - smoothstep(0.88, 0.98, normT);
+    const labelAlpha = labelIn * labelOut;
+    const labelSlide = (1 - labelIn) * 16 * scale;
+    const labelY = Math.round(H * 0.165 + labelSlide);
+    const padX = Math.round(W * 0.045);
+
+    const chron = state && state.chronicle ? state.chronicle : null;
+    const ratioTag = chron && chron.hasLiveData && chron.latestRatio ? ' • ' + chron.latestRatio : '';
+    const leftTitle = isTR ? 'Dengeli Gelecek' : 'Balanced Future';
+    const leftSub = (isTR ? '%18 Gölge Kanopisi • Verimli Sulama' : '18% Shade Canopy • Thriving Valley') + ratioTag;
+    const rightTitle = isTR ? 'İhmal Edilen Gelecek' : 'Neglected Future';
+    const rightSub = isTR ? 'Yüksek Buharlaşma • Kurak Yatak' : 'High Evaporation • Arid Riverbed';
+
+    drawEditorialLabel(ctx, padX, labelY, leftTitle, leftSub, 'left', labelAlpha, scale);
+    drawEditorialLabel(ctx, W - padX, labelY, rightTitle, rightSub, 'right', labelAlpha, scale);
+
+    drawCinematicVignette(ctx, W, H, 0.38);
+  }
+
+  /* ============================================================================
+   * Safe Registration with OrbitV85CutsceneCore (load-order resilient)
+   * ============================================================================ */
+  let registered = false;
+
+  function registerValleyScenes() {
+    if (registered) return true;
+    const core = typeof window !== 'undefined' ? window.OrbitV85CutsceneCore : null;
+    if (!core || typeof core.registerScene !== 'function') return false;
+
+    core.registerScene('DOWNLINK_BEAM', {
+      durationSec: 6.5,
+      subtitles: DOWNLINK_SUBTITLES,
+      render: renderDownlinkBeam
+    });
+
+    core.registerScene('TWIN_ISLAND', {
+      durationSec: 7.5,
+      subtitles: TWIN_ISLAND_SUBTITLES,
+      render: renderTwinIsland
+    });
+
+    registered = true;
+    return true;
+  }
+
+  if (!registerValleyScenes() && typeof window !== 'undefined') {
+    const onReady = () => {
+      if (registerValleyScenes()) {
+        window.removeEventListener('DOMContentLoaded', onReady);
+        window.removeEventListener('load', onReady);
+      }
+    };
+    window.addEventListener('DOMContentLoaded', onReady);
+    window.addEventListener('load', onReady);
+
+    let attempts = 0;
+    const retryTimer = setInterval(() => {
+      attempts++;
+      if (registerValleyScenes() || attempts >= 60) {
+        clearInterval(retryTimer);
+      }
+    }, 100);
+  }
+})();
+
+</script>
 <!-- ORBIT-ADDONS-END -->
 </body>
 </html>
