@@ -64070,12 +64070,51 @@ window.addEventListener('load', () => {
     dir.list = getCatalog;
     dir.playFullReelSequence = playFullReelSequence;
 
-    // Update existing Ara Sahneler button tooltips so zero pixelated/dev labels appear
+    // Update existing Ara Sahneler button tooltips & intercept legacy closure clicks cleanly!
     try {
       const btnTop = typeof document !== 'undefined' ? document.getElementById('btn-orbit-cutscenes-reel') : null;
       if (btnTop) btnTop.title = isTurkishActive() ? 'Ara Sahneler' : 'Mission Cinematics';
       const btnStart = typeof document !== 'undefined' ? document.getElementById('btn-start-cutscenes-reel') : null;
       if (btnStart) btnStart.title = isTurkishActive() ? 'Ara Sahneleri İzle' : 'Watch Mission Cinematics';
+
+      if (typeof document !== 'undefined' && !global.__V85_REEL_CLICK_INTERCEPTED__) {
+        global.__V85_REEL_CLICK_INTERCEPTED__ = true;
+        document.addEventListener('click', function (ev) {
+          const t = ev.target && ev.target.closest
+            ? ev.target.closest('#btn-orbit-cutscenes-reel, #btn-start-cutscenes-reel, button')
+            : null;
+          if (!t) return;
+          const id = t.id || '';
+          const txt = (t.textContent || '').trim();
+          const isReelBtn = (
+            id === 'btn-orbit-cutscenes-reel' ||
+            id === 'btn-start-cutscenes-reel' ||
+            /^(🎬\s*)?(Ara Sahneler|Mission Cinematics)$/i.test(txt)
+          );
+          if (isReelBtn) {
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            openReelModal();
+          }
+        }, true);
+
+        // Also suppress legacy pixelated modal/overlay if ever triggered by an old closure
+        const killLegacy = () => {
+          const oldReel = document.getElementById('p3d-cutscene-reel-modal');
+          if (oldReel && oldReel.style.display !== 'none') {
+            oldReel.style.display = 'none';
+            openReelModal();
+          }
+          const oldStage = document.getElementById('p3d-cutscene-overlay');
+          if (oldStage && oldStage.classList.contains('is-open')) {
+            oldStage.classList.remove('is-open');
+            oldStage.style.display = 'none';
+          }
+        };
+        if (typeof MutationObserver === 'function' && document.body) {
+          new MutationObserver(killLegacy).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+        }
+      }
     } catch (e) {}
 
     return true;
